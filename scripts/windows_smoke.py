@@ -55,7 +55,8 @@ def launch(executable: Path, root: Path):
 
 def attach(pw, proc, port):
     endpoint = f"http://127.0.0.1:{port}"
-    for _ in range(300):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"Unexpected exit {proc.returncode}")
         try:
@@ -63,6 +64,8 @@ def attach(pw, proc, port):
                 break
         except (OSError, TimeoutError):
             time.sleep(0.1)
+    else:
+        raise TimeoutError("The test WebView2 instance did not start. Check runtime installation and desktop access.")
     browser = pw.chromium.connect_over_cdp(endpoint, timeout=15000)
     context = browser.contexts[0]
     page = context.pages[0] if context.pages else context.wait_for_event("page")

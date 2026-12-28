@@ -173,6 +173,18 @@
   white-space: normal;
   text-align: left;
 }
+/* Keep all three capacity readings visible at the default window height. */
+@media (max-height: 910px) {
+  .overview-list .drive-list:has(> .drive-row:nth-child(3)) {
+    gap: 10px;
+  }
+  .overview-list .drive-list:has(> .drive-row:nth-child(3)) .drive-row {
+    padding-block: clamp(8px, calc(5vh - 27px), 18px);
+  }
+  .overview-list .drive-list:has(> .drive-row:nth-child(3)) .meter {
+    margin: 12px 0 9px;
+  }
+}
 .drive-row:not(:disabled):hover,
 .drive-row.highlight {
   border-color: color-mix(in srgb, var(--tone), var(--border) 42%);
