@@ -36,6 +36,23 @@ def corpus(root: Path) -> None:
     (root / "empty").mkdir()
 
 
+def launch(executable: Path, root: Path):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = dict(os.environ)
+    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+        f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
+    )
+    env["WEBVIEW2_USER_DATA_FOLDER"] = str(root.parent / "profile")
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = 0
+    proc = subprocess.Popen([str(executable.resolve()), "--scan", str(root)],
+                            env=env, startupinfo=startup)
+    return proc, port
+
+
 def attach(pw, proc, port):
     endpoint = f"http://127.0.0.1:{port}"
     for _ in range(300):
@@ -57,19 +74,7 @@ def run(executable: Path, recycle: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="luma-smoke-", ignore_cleanup_errors=True) as tmp:
         root = Path(tmp) / "测试库"
         corpus(root)
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        env = dict(os.environ)
-        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-            f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-        )
-        env["WEBVIEW2_USER_DATA_FOLDER"] = str(Path(tmp) / "profile")
-        startup = subprocess.STARTUPINFO()
-        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startup.wShowWindow = 0
-        proc = subprocess.Popen([str(executable.resolve()), "--scan", str(root)],
-                                env=env, startupinfo=startup)
+        proc, port = launch(executable, root)
         checks = []
         try:
             with sync_playwright() as pw:
@@ -90,6 +95,46 @@ def run(executable: Path, recycle: bool) -> None:
                 expect(p.locator(".map-entry")).to_have_count(4, timeout=20000)
                 expect(p.locator(".scope-info")).to_contain_text("95")
                 step("Native scan with Unicode paths")
+
+                entry = p.locator(".map-entry .entry-main").filter(has_text="工作目录")
+                entry.click(button="right")
+                menu = p.locator("#context")
+                expect(menu).to_be_visible()
+                expect(menu.locator(":focus")).to_contain_text("进入目录")
+                p.keyboard.press("ArrowDown")
+                p.keyboard.press("Enter")
+                expect(p.locator("#dialog-title")).to_have_text("目录详情")
+                expect(menu).not_to_be_visible()
+                p.keyboard.press("Escape")
+                entry.focus()
+                p.keyboard.press("Shift+F10")
+                expect(menu).to_be_visible()
+                p.keyboard.press("End")
+                expect(menu.locator(":focus")).to_contain_text("加入清理清单")
+                p.keyboard.press("Escape")
+                expect(entry).to_be_focused()
+                p.set_viewport_size({"width": 880, "height": 610})
+                p.locator(".map-entry").last.click(button="right", position={"x": 2, "y": 10})
+                expect(menu).to_be_visible()
+                assert menu.evaluate("""el => {
+                    const r = el.getBoundingClientRect()
+                    return r.left >= 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth
+                }""")
+                menu.locator('[data-action="ai-item"]').click()
+                expect(p.locator("#context-preview")).to_contain_text("empty")
+                expect(p.locator("#ai-send")).to_be_disabled()
+                go("ai-prompt", 0)
+                assert "用途" in p.locator("#ai-question").input_value()
+                for selector in ("#ai-question", "#ai-send", ".ai-prompts"):
+                    expect(p.locator(selector)).to_be_in_viewport()
+                p.keyboard.press("Escape")
+                go("preferences")
+                expect(p.locator(".dlg-bottom")).to_be_in_viewport()
+                go("ai-config")
+                expect(button("ai-save")).to_be_in_viewport()
+                p.keyboard.press("Escape")
+                p.set_viewport_size({"width": 1220, "height": 810})
+                step("Context menu, keyboard focus, edge placement and compact windows")
                 p.locator(".map-entry .entry-main").filter(has_text="工作目录").click()
                 expect(p.locator(".map-entry")).to_have_count(80)
                 go("page", 80)
@@ -126,6 +171,18 @@ def run(executable: Path, recycle: bool) -> None:
                 go("find-duplicates")
                 expect(p.locator(".group .file-entry")).to_have_count(2)
                 expect(p.locator(".group .keep")).to_contain_text("same-0.bin")
+                p.locator(".ask-group").click()
+                preview = p.locator("#context-preview")
+                for value in ("下列项目内容相同", "same-0.bin", "same-1.bin"):
+                    expect(preview).to_contain_text(value)
+                p.locator("#ai-context").select_option("page")
+                expect(p.locator("#ai-names")).to_be_visible()
+                expect(preview).not_to_contain_text("下列项目内容相同")
+                p.locator("#ai-names").uncheck()
+                expect(preview).not_to_contain_text("same-")
+                expect(preview).to_contain_text("逻辑字节")
+                p.keyboard.press("Escape")
+                step("Per-group and per-page AI previews with optional file names")
                 go("suggest")
                 expect(p.locator("#nav-count")).to_have_text("1")
                 p.locator("#keep").select_option("oldest")
@@ -143,6 +200,8 @@ def run(executable: Path, recycle: bool) -> None:
                 expect(button("confirm")).to_be_enabled()
                 go("confirm")
                 expect(p.locator("#dialog-title")).to_contain_text("回收站")
+                expect(p.locator(".confirm-list")).to_contain_text("same-1.bin")
+                expect(p.locator(".dlg-bottom [data-action=close]")).to_be_focused()
                 p.keyboard.press("Escape")
                 expect(p.locator("dialog")).not_to_be_visible()
                 assert (root / "历史备份" / "same-1.bin").exists()

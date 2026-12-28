@@ -28,6 +28,11 @@ async fn drives(state: State<'_, Session>) -> Reply<Vec<Drive>> {
 fn status(app: tauri::AppHandle, state: State<'_, Session>, following: Option<u64>) -> Status {
     let status = state.status_for(following);
     shell::update(&app, &status);
+    if !status.progress_only
+        && let Some(job) = &status.job
+    {
+        state.on_finish(job.id, move || shell::completed(app));
+    }
     status
 }
 #[tauri::command]

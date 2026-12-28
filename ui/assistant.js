@@ -10,19 +10,20 @@ const presets=[
   ["评估风险","哪些项目可能是系统、软件或个人资料的重要组成部分？请帮我判断保留风险和核对方法。"]
 ]
 const blank=()=>({url:"",model:"",hasKey:false,saved:false})
+let group=null,pageIds=[]
 let profile=blank(),configured=false,turns=[],draft="",scope=null,preview="",version=0,requestId=0,busy=0,error="",previous=null
 let state=null,fromSettings=false,fromAssistant=false,mode="none",names=true,includeHistory=false,loading=false
 function stored(){
   try{
-    const {url,model,saved}=JSON.parse(localStorage.getItem(storageKey))||{}
-    if(typeof url==="string"&&typeof model==="string")return {url,model,saved:saved===true,hasKey:saved===true}
+    const {url,model,saved,sessionKey}=JSON.parse(localStorage.getItem(storageKey))||{}
+    if(typeof url==="string"&&typeof model==="string")return {url,model,saved:saved===true,hasKey:saved===true,needsKey:sessionKey===true&&!saved}
   }catch{/* Start without saved connection. */}
   return blank()
 }
 profile=stored()
 function saveConnection(){
   const {url,model,saved}=profile
-  try{localStorage.setItem(storageKey,JSON.stringify({url,model,saved}))}catch{/* Optional. */}
+  try{localStorage.setItem(storageKey,JSON.stringify({url,model,saved,sessionKey:profile.hasKey&&!saved}))}catch{/* Optional. */}
 }
 function stop(){
   if(!busy)return
@@ -32,7 +33,7 @@ function stop(){
 }
 function resetAnswers(){stop();turns=[];draft="";includeHistory=false;error=""}
 export function clearContext(){
-  version++;resetAnswers();scope=null;preview="";previous=null;state=null
+  version++;resetAnswers();scope=null;preview="";previous=null;pageIds=[];group=null;fromAssistant=false
 }
 function message(text,bad=false){
   const el=$("#connection-status")
@@ -42,21 +43,23 @@ function scopeChoices(){
   const choices=[["none","仅提问"]]
   if(state?.snapshot){
     choices.push(["summary","扫描汇总"])
-    if(previous?.length)choices.push(["items",`指定的 ${previous.length} 项`])
+    if(previous?.length)choices.push(["items",group!=null?`同组 ${previous.length} 份`:`指定的 ${previous.length} 项`])
+    if(pageIds.length)choices.push(["page",`本页前 ${pageIds.length} 项`])
     if(state.selected.size)choices.push(["selection",`清单前 ${Math.min(12,state.selected.size)} 项`])
   }
   return choices
 }
 function makeScope(){
-  const ids=mode==="items"?previous:mode==="selection"?[...state.selected].slice(0,12):[]
-  return {generation:state.snapshot?.generation??null,summary:mode==="summary",names:!!names,ids:ids||[]}
+  const ids=mode==="items"?previous:mode==="page"?pageIds:mode==="selection"?[...state.selected].slice(0,12):[]
+  return {generation:state.snapshot?.generation??null,summary:mode==="summary",names:!!names,ids:ids||[],group:mode==="items"?group:null}
 }
 const inChat=()=>isOpen()&&!!$("#ai-compose")
 function renderPreview(){
   const el=$("#context-preview")
   if(!el)return
-  el.textContent=loading?"正在准备预览…":preview||"没有附加扫描数据。只发送内置提示词和你的问题。"
   const linked=includeHistory && turns.length>0
+  const previousText=linked?turns.slice(-2).map(({question,answer})=>`上文 · 你\n${question}\n\n上文 · 助手\n${answer}`).join("\n\n")+"\n\n":""
+  el.textContent=loading?"正在准备预览…":previousText+(preview||"没有附加扫描数据。")+"\n\n发送时将包含内置只读提示词和当前问题。"
   const note=$("#context-note")
   note.textContent=(mode==="none"?"不附带扫描资料":mode==="summary"?"仅统计数字，不含名称":names?"含名称和属性，不含完整路径或内容":"仅属性，隐藏名称")+(linked?` · 附带最近 ${Math.min(turns.length,2)} 轮对话`:"")
   $("#ai-send").disabled=loading||!configured||(!preview&&mode!=="none")
@@ -113,13 +116,14 @@ async function chat(){
   if(!state)return
   const choices=scopeChoices()
   if(!choices.some(([id])=>id===mode))mode="none"
-  const target=profile.url?`${esc(profile.model)} · ${esc(new URL(profile.url).host)}`:"尚未配置模型"
+  let target="尚未配置模型"
+  if(profile.url){try{target=`${esc(profile.model)} · ${esc(new URL(profile.url).host)}`}catch{target="请检查 API 地址"}}
   show("AI 助手",`<div class="ai-provider"><span class="tag good">${icon("shield",13)} 只读</span><span class="cut" title="${esc(profile.url)}">${target}</span>
       <div class="ai-controls">${ib("ai-new","refresh","清空对话")}${ib("ai-config","settings","连接设置")}</div></div>
     <div id="ai-transcript" role="log" aria-live="polite"></div>
     <div id="ai-compose">
       <div class="ai-options">${select("ai-context","发送范围",choices,mode,"compact")}
-        <label class="check" id="ai-names-label" ${["selection","items"].includes(mode)?"":"hidden"}><input type="checkbox" id="ai-names" ${names?"checked":""}>包含名称</label>
+        <label class="check" id="ai-names-label" ${["selection","items","page"].includes(mode)?"":"hidden"}><input type="checkbox" id="ai-names" ${names?"checked":""}>包含名称</label>
         <label class="check"><input type="checkbox" id="ai-history">附带上文</label>
         <details id="ai-preview"><summary>发送预览 ${icon("down",13)}</summary><pre id="context-preview"></pre></details>
       </div>
@@ -133,10 +137,13 @@ async function chat(){
   await refreshScope()
   if(inChat()&&!busy)$("#ai-question").focus()
 }
-export async function openAssistant(s,ids=null,forceSummary=false){
+export async function openAssistant(s,ids=null,groupId=null){
   state=s
-  if(ids?.length||forceSummary||!previous){
-    if(ids?.length||forceSummary)resetAnswers()
+  pageIds=Array.from(document.querySelectorAll("#results .entry[data-row]")).slice(0,12).map(el=>Number(el.dataset.row))
+  if(mode==="page"){mode="none";includeHistory=false}
+  if(ids?.length||!previous){
+    if(ids?.length)resetAnswers()
+    group=groupId
     previous=ids?.slice(0,12)||[]
     mode=ids?.length?"items":s.snapshot?"summary":"none"
     names=true
@@ -145,6 +152,8 @@ export async function openAssistant(s,ids=null,forceSummary=false){
     if(profile.saved){
       // The OS keychain is opened only after a deliberate action.
       error="请在连接设置中确认使用已保存的密钥。"
+    }else if(profile.needsKey){
+      error="上次使用了临时密钥。请重新输入，或在连接设置中选择不使用密钥。"
     }else if(!profile.hasKey){
       try{profile=await invoke("ai_configure",{connection:{url:profile.url,model:profile.model,key:"",restore:false,remember:false,removeSaved:false}});configured=true}
       catch(e){error=String(e)}
@@ -160,17 +169,22 @@ export function settings(s,fromChat=false,preferences=false){
     <div class="ai-notice">${icon("shield",20)}<span><b>只读问答</b><small>支持 OpenAI 兼容的 Chat Completions 接口。只有主动测试或发送问题才会联网。</small></span></div>
     ${field("API 地址","ai-url","https://api.openai.com/v1 或 http://127.0.0.1:11434/v1",profile.url,"url")}
     ${field("模型名称","ai-model","填写服务提供的模型 ID",profile.model)}
-    ${field("API Key","ai-key",profile.hasKey?"已配置 · 留空保留原密钥":"本机无需认证时可留空","","password")}
+    ${field("API Key","ai-key",profile.hasKey?"已配置 · 留空保留原密钥":profile.needsKey?"请重新输入上次的临时密钥":"本机无需认证时可留空","","password")}
     <div class="ai-key-options"><label class="check"><input type="checkbox" id="ai-remember" ${profile.saved?"checked":""}>使用系统凭据库记住密钥</label>
-      <label class="check" ${profile.hasKey?"":"hidden"}><input type="checkbox" id="ai-nokey">不使用密钥</label></div>
+      <label class="check" ${profile.hasKey||profile.needsKey?"":"hidden"}><input type="checkbox" id="ai-nokey">不使用密钥</label></div>
     <p class="note">远程接口须使用 HTTPS。本机支持 HTTP。不勾选记住时，密钥仅在本次运行有效。连接测试会保存设置并发送一条不含扫描数据的简短问题，服务商可能计费。</p>
     <div id="connection-status" role="status"></div></div>`,
     (profile.url?button("ai-forget","清除连接","","plain"):"")+button("ai-test","测试连接","scan")+button("ai-save",fromChat?"保存并返回":"保存","check","primary"),"ai-config")
   $("#ai-url").focus()
 }
 async function configure(test){
-  const url=$("#ai-url").value.trim(),model=$("#ai-model").value.trim()
+  const url=$("#ai-url").value,model=$("#ai-model").value.trim()
   const key=$("#ai-key").value.trim(),empty=$("#ai-nokey").checked
+  if(profile.needsKey&&!key&&!empty){
+    message("请重新输入临时密钥，或明确选择不使用密钥。",true)
+    $("#ai-key").focus()
+    return
+  }
   const restore=!configured&&profile.saved&&!key&&!empty
   const remember=$("#ai-remember").checked&&!empty
   const connection={url,model,key:empty?"":key||((profile.hasKey||restore)?null:""),remember,restore,removeSaved:profile.saved&&!remember}
@@ -180,14 +194,16 @@ async function configure(test){
   message(test?"正在测试连接…":"正在保存…")
   try{
     const result=await invoke("ai_configure",{connection})
-    if(profile.url!==result.url||profile.model!==result.model){turns=[];includeHistory=false}
+    if(profile.url!==result.url||profile.model!==result.model||key||empty){turns=[];includeHistory=false}
     profile=result;configured=true;error="";saveConnection()
     if(!current.isConnected)return
     $("#ai-key").value=""
     $("#ai-key").placeholder=profile.hasKey?"已配置 · 留空保留原密钥":"本机无需认证时可留空"
+    $("#ai-nokey").checked=false
     $("#ai-nokey").closest("label").hidden=!profile.hasKey
     $("#ai-remember").checked=profile.saved
     if(test){
+      if(!$(".ai-config [data-action=ai-forget]"))$(".ai-config .dlg-bottom").insertAdjacentHTML("afterbegin",button("ai-forget","清除连接","","plain","disabled"))
       busy=++requestId
       const id=busy
       try{
@@ -198,7 +214,7 @@ async function configure(test){
     else if(fromSettings){const {preferences}=await import("./dialogs.js");preferences(state)}
     else closeDialog()
   }catch(e){if(current.isConnected)message(String(e),true)}
-  finally{controls.forEach(el=>el.disabled=false)}
+  finally{controls.forEach(el=>el.disabled=false);if(current.isConnected&&$(".ai-config [data-action=ai-forget]"))$(".ai-config [data-action=ai-forget]").disabled=false;if(current.isConnected&&$("#ai-nokey").checked){$("#ai-key").disabled=true;$("#ai-remember").disabled=true}}
 }
 
 async function send(){
@@ -232,6 +248,11 @@ export async function action(s,a,value){
   switch(a){
     case "ai-open":await openAssistant(s);break
     case "ai-item":await openAssistant(s,[Number(value)]);break
+    case "ai-group":{
+      const list=[...document.querySelectorAll(`#group-${Number(value)} .entry[data-row]`)].slice(0,12).map(el=>Number(el.dataset.row))
+      if(list.length)await openAssistant(s,list,Number(value))
+      break
+    }
     case "ai-config":settings(s,inChat(),!!$(".prefs"));break
     case "ai-new":resetAnswers();await chat();break
     case "ai-prompt":
@@ -252,12 +273,15 @@ document.addEventListener("change",e=>{
   const el=e.target
   if(el.id==="ai-context"||el.id==="ai-names"){
     mode=$("#ai-context").value;names=$("#ai-names").checked
-    $("#ai-names-label").hidden=!["items","selection"].includes(mode)
+    $("#ai-names-label").hidden=!["items","selection","page"].includes(mode)
     includeHistory=false;$("#ai-history").checked=false;error="";refreshScope()
   }else if(el.id==="ai-history"){includeHistory=el.checked;renderPreview()}
   else if(el.id==="ai-nokey"){
     $("#ai-key").disabled=el.checked;$("#ai-remember").disabled=el.checked
-    if(el.checked)$("#ai-key").value=""
+    if(el.checked){
+      $("#ai-key").value=""
+      $("#ai-remember").checked=false
+    }
   }
 })
 document.addEventListener("keydown",e=>{

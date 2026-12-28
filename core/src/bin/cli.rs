@@ -81,7 +81,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             value["duplicates"] = serde_json::to_value(&results.stats)?;
         }
+        value["peakResidentBytes"] = json!(peak_resident_bytes());
         println!("{value}");
     }
     Ok(())
+}
+
+/// The OS high-water mark includes temporary traversal buffers, stacks and
+/// allocator overhead. It is cumulative across --repeat passes in one process.
+#[cfg(windows)]
+fn peak_resident_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        Threading::GetCurrentProcess,
+    };
+    let mut data = PROCESS_MEMORY_COUNTERS {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: pseudo-handle for our own process, correctly sized output buffer.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut data, data.cb) };
+    (ok != 0).then_some(data.PeakWorkingSetSize as u64)
+}
+#[cfg(unix)]
+fn peak_resident_bytes() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: getrusage initializes the full rusage structure on success.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let bytes = if cfg!(target_os = "macos") { 1 } else { 1024 };
+    Some(unsafe { usage.assume_init() }.ru_maxrss as u64 * bytes)
 }

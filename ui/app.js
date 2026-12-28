@@ -3,6 +3,7 @@ import {bytes,clamp,escape as esc,icon,number} from "./common.js"
 import * as v from "./views.js"
 import * as dialogs from "./dialogs.js"
 import * as assistant from "./assistant.js"
+import {dismiss} from "./context-menu.js"
 
 const $=selector=>document.querySelector(selector)
 const root=$("#page")
@@ -70,10 +71,10 @@ function highlight(id){
   root.querySelector(".highlight")?.classList.remove("highlight")
   if(id!=null)root.querySelector(`[data-link="${id}"]`)?.classList.add("highlight")
 }
-function startChart(data,mode,up){
+function startChart(data,mode,up,previous){
   if(!$("#chart"))return
   chart=new Chart($("#chart"),data,mode,{
-    home: !up, up:up?goUp:null, hover:highlight,
+    home: !up, up:up?goUp:null, hover:highlight,previous,
     activate:part=>launch(async ()=>{
       if(mode==="drives"){
         if(!part.rest && !s.job)await choose("drive",part.id)
@@ -99,9 +100,11 @@ function goUp(){
   }
 }
 async function render(){
+  dismiss()
   const current=++epoch
   rowEpoch++
   clearTimeout(searchTimer)
+  const previous=chart?.generation===s.snapshot?.generation&&chart?.mode!=="drives"?chart?.root:null
   chart?.dispose()
   chart=null
   review=null
@@ -126,7 +129,8 @@ async function render(){
     if(epoch!==current)return
     view=data
     root.innerHTML=v.mapFrame(s,view)
-    startChart(view.chart,s.map.mode,view.crumbs.length>1)
+    startChart(view.chart,s.map.mode,view.crumbs.length>1,previous)
+    if(chart)chart.generation=gen
     const path=$(".crumbs")
     path.scrollLeft=path.scrollWidth
     await loadRows()
@@ -521,10 +525,6 @@ document.addEventListener("pointerover",e=>{
 document.addEventListener("pointerout",e=>{
   const row=e.target.closest("[data-link]")
   if(row&&(!e.relatedTarget||!row.contains(e.relatedTarget)))chart?.fromList(null)
-})
-document.addEventListener("contextmenu",e=>{
-  const row=e.target.closest("[data-row]")
-  if(row){e.preventDefault();launch(()=>details(Number(row.dataset.row)))}
 })
 matchMedia("(prefers-color-scheme: light)").addEventListener("change",updateTheme)
 async function nativeAction(action){

@@ -59,6 +59,8 @@ fn no_tools_or_role_injection() {
     for field in [
         json!({"tool_calls":[{"name":"recycle"}],"content":"yes"}),
         json!({"function_call":{"name":"invoke"}}),
+        json!({"tool_calls":{"name":"recycle"},"content":"yes"}),
+        json!({"content":"\u{202e}"}),
     ] {
         assert!(
             answer(&serde_json::to_vec(&json!({"choices":[{"message":field}]})).unwrap()).is_err()

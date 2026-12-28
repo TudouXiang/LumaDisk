@@ -61,3 +61,22 @@ export function tiles(root,width,height) {
   split(list,root.value,0,0,width,height)
   return result
 }
+
+// Map an entire circle into (or out of) one previously visible sector.
+// Interpolate boundaries, not independent widths, to keep siblings disjoint.
+export function radialMotion(oldRoot,root,arcs){
+  if(!oldRoot)return null
+  if(oldRoot.id===root.id)return {kind:"same"}
+  const down=radial(oldRoot).find(a=>!a.part.rest&&a.part.id===root.id)
+  if(down)return {kind:"down",at:down.at,sweep:down.sweep}
+  const up=arcs.find(a=>!a.part.rest&&a.part.id===oldRoot.id)
+  if(up)return {kind:"up",at:up.at,sweep:up.sweep}
+  return null
+}
+export function boundary(value,motion,p){
+  if(p===1||motion?.kind==="same")return value
+  let source=start
+  if(motion?.kind==="down")source=motion.at+(value-start)*motion.sweep/tau
+  if(motion?.kind==="up")source=start+tau*Math.min(1,Math.max(0,(value-motion.at)/motion.sweep))
+  return source+(value-source)*p
+}

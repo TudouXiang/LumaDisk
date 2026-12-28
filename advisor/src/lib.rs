@@ -107,7 +107,8 @@ fn answer(data: &[u8]) -> Result<String> {
     let first = &value["choices"][0];
     let msg = &first["message"];
     if !msg["function_call"].is_null()
-        || msg["tool_calls"].as_array().is_some_and(|v| !v.is_empty())
+        || (!msg["tool_calls"].is_null()
+            && !msg["tool_calls"].as_array().is_some_and(Vec::is_empty))
         || matches!(
             first["finish_reason"].as_str(),
             Some("tool_calls" | "function_call")
@@ -128,8 +129,18 @@ fn answer(data: &[u8]) -> Result<String> {
                 && (!c.is_control() || matches!(*c, '\n' | '\t'))
         })
         .collect();
+    if output.trim().is_empty() {
+        return Err("服务没有返回可读文字，请重试".into());
+    }
     if text.chars().count() > MAX_ANSWER || first["finish_reason"] == "length" {
-        output.push_str("\n\n（回答已截断）");
+        let suffix = "\n\n（回答已截断）";
+        if let Some((end, _)) = output
+            .char_indices()
+            .nth(MAX_ANSWER - suffix.chars().count())
+        {
+            output.truncate(end);
+        }
+        output.push_str(suffix);
     }
     Ok(output)
 }

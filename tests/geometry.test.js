@@ -65,3 +65,22 @@ test('file names and paths cannot inject DOM nodes or reverse the displayed exte
   assert.ok(!html.includes('\u202e'))
   assert.ok(html.includes('&lt;img'))
 })
+
+test("drilling in and out preserves sector order throughout the transition",async()=>{
+  const {boundary,radialMotion}=await import("../ui/geometry.js")
+  const child=example.children[0]
+  for(const [from,to,kind] of [[example,child,"down"],[child,example,"up"]]){
+    const arcs=radial(to)
+    const move=radialMotion(from,to,arcs)
+    assert.equal(move.kind,kind)
+    for(const p of [0,.15,.5,.86,1]){
+      let edge=start
+      for(const a of arcs.filter(x=>x.level===0)){
+        const left=boundary(a.at,move,p),right=boundary(a.at+a.sweep,move,p)
+        assert.ok(left>=edge-1e-9&&right>=left&&right<=start+tau+1e-9)
+        if(p===1)assert.equal(left,a.at)
+        edge=right
+      }
+    }
+  }
+})

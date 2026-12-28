@@ -7,16 +7,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import socket
-import subprocess
 import tempfile
 from threading import Event, Thread
 
 from playwright.sync_api import expect, sync_playwright
-from windows_smoke import attach
+from windows_smoke import attach, launch
 
 
 class FakeProvider(BaseHTTPRequestHandler):
@@ -66,16 +63,7 @@ def run(exe: Path):
             root.mkdir()
             file = root / "private-项目.txt"
             file.write_text("never transmitted body", encoding="utf-8")
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                port = sock.getsockname()[1]
-            env = dict(os.environ)
-            env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-            env["WEBVIEW2_USER_DATA_FOLDER"] = str(Path(tmp) / "profile")
-            startup = subprocess.STARTUPINFO()
-            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            startup.wShowWindow = 0
-            proc = subprocess.Popen([str(exe.resolve()), "--scan", str(root)], env=env, startupinfo=startup)
+            proc, port = launch(exe, root)
             try:
                 with sync_playwright() as pw:
                     browser, p = attach(pw, proc, port)
@@ -117,6 +105,8 @@ def run(exe: Path):
                     assert p.locator(".ai-message button,.ai-message img").count() == 0
                     assert not p.evaluate("Boolean(window.bad)")
                     assert file.name in str(requests[-1][2])
+                    assert "扫描时距上次修改天数" in str(requests[-1][2])
+                    assert "时间戳" not in str(requests[-1][2])
                     assert root.name not in str(requests[-1][2]) and "never transmitted" not in str(requests[-1][2])
                     expect(p.locator("#nav-count")).to_have_text("0")
                     ok("File context has no path or content, returned HTML stays text")
@@ -153,6 +143,30 @@ def run(exe: Path):
                     expect(p.locator("#connection-status")).to_contain_text("已清除")
                     assert p.evaluate("localStorage.getItem('luma.connection')") is None
                     ok("Cancellation, endpoint binding and forgetting a connection")
+
+                    p.locator("#ai-url").fill(local)
+                    p.locator("#ai-model").fill("local-test")
+                    p.locator("#ai-key").fill("only-until-exit")
+                    click("ai-save")
+                    expect(p.locator("#ai-question")).to_be_visible()
+                    p.reload()
+                    expect(p.locator(".map-entry")).to_have_count(1)
+                    click("ai-open")
+                    expect(p.locator("#ai-error")).to_contain_text("临时密钥")
+                    expect(p.locator("#ai-send")).to_be_disabled()
+                    click("ai-config")
+                    click("ai-test")
+                    expect(p.locator("#connection-status")).to_contain_text("临时密钥")
+                    assert len(requests) == 6
+                    p.locator("#ai-nokey").check()
+                    expect(p.locator("#ai-key")).to_be_disabled()
+                    click("ai-test")
+                    expect(p.locator("#connection-status")).to_contain_text("已连接")
+                    assert len(requests) == 7 and requests[-1][1] is None
+                    expect(p.locator("#ai-key")).to_be_enabled()
+                    click("ai-forget")
+                    expect(p.locator("#connection-status")).to_contain_text("已清除")
+                    ok("Temporary credentials never persist or silently change to anonymous requests")
                     assert not errors, errors
                     browser.close()
             finally:

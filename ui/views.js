@@ -284,7 +284,8 @@ export function groupRows(s,g) {
   return `<section class="group" id="group-${g.id}">
       <div class="group-title">${icon("copy",16)}<strong>${number(g.members.total)} 份 · 每份 ${bytes(g.size)}</strong>
         <span>多余 ${bytes(g.extraBytes)}</span>
-        <button ${action("suggest",attr(g.id))} ${active(s)}>选择本组副本</button>
+        <button class="ask-group" ${action("ai-group",attr(g.id))} ${active(s)}>${icon("spark",14)} 询问 AI</button>
+        <button ${action("suggest",attr(g.id))} ${active(s)} ${disabled(!g.extraBytes)}>选择本组副本</button>
       </div>
       ${rows}
       ${more?`<button class="more-members" ${action("more-members",attr(g.id))}>再显示 ${Math.min(64,more)} 份 ${icon("down",14)}</button>`:""}

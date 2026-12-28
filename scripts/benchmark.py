@@ -46,6 +46,7 @@ def measure(cli: Path, root: Path, runs: int, workers: int, portable: bool) -> d
         "medianMs": round(median(seconds), 3),
         "samplesMs": [round(x, 3) for x in seconds],
         "indexBytes": row["indexBytes"],
+        "peakResidentBytes": row.get("peakResidentBytes"),
         "entriesPerSecond": round((row["files"] + row["folders"]) * 1000 / median(seconds)),
     }
 

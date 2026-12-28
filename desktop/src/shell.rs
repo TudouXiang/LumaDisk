@@ -98,6 +98,16 @@ impl MenuState {
     }
 }
 
+/// The WebView can be suspended while hidden. Update the native menu
+/// independently, then wake the UI so it can display the latest result.
+pub fn completed(app: AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        update(&handle, &handle.state::<Session>().status());
+        let _ = handle.emit("luma-shell", "completed");
+    });
+}
+
 pub fn update(app: &AppHandle, status: &Status) {
     let Some(t) = app.try_state::<Tray>() else {
         return;
@@ -225,13 +235,14 @@ fn install(app: &AppHandle) -> tauri::Result<()> {
             &quit,
         ],
     )?;
-    let mut builder = TrayIconBuilder::with_id("luma-tray")
+    let builder = TrayIconBuilder::with_id("luma-tray")
         .menu(&menu)
         .tooltip("LumaDisk")
         .show_menu_on_left_click(cfg!(target_os = "macos"));
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_templated(tauri::include_image!("icons/tray-template.png"));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.icon(tauri::include_image!("icons/32x32.png"));
     let icon = builder
         .on_menu_event(|app, event| dispatch(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
@@ -366,5 +377,45 @@ pub fn run_event(app: &AppHandle, event: tauri::RunEvent) {
             summon(app, "quit");
         }
         _ => (),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Live;
+    use lumadisk_core::Progress;
+
+    #[test]
+    fn menu_follows_job_state_and_keeps_cleanup_unpausable() {
+        let mut s = Session::default().status();
+        let empty = MenuState::new(&s);
+        assert!(empty.idle && !empty.can_rescan && !empty.can_pause && !empty.can_stop);
+        s.can_rescan = true;
+        assert!(MenuState::new(&s).can_rescan);
+        s.job = Some(Live {
+            id: 1,
+            kind: Kind::Scan,
+            progress: Progress {
+                current: "private/path".into(),
+                files: 5000,
+                ..Default::default()
+            },
+        });
+        let scanning = MenuState::new(&s);
+        assert!(!scanning.idle && !scanning.can_rescan && scanning.can_stop && scanning.can_pause);
+        assert!(!scanning.text.contains("private"));
+        s.job.as_mut().unwrap().progress.paused = true;
+        assert!(MenuState::new(&s).paused);
+        s.job.as_mut().unwrap().progress.cancelling = true;
+        let stopping = MenuState::new(&s);
+        assert!(!stopping.can_pause && !stopping.can_stop);
+        s.job = Some(Live {
+            id: 2,
+            kind: Kind::Cleanup,
+            progress: Progress::default(),
+        });
+        let recycling = MenuState::new(&s);
+        assert!(!recycling.can_pause && recycling.can_stop);
     }
 }

@@ -134,6 +134,7 @@ pub struct Scope {
     ids: Vec<Id>,
     names: bool,
     summary: bool,
+    group: Option<usize>,
 }
 
 fn safe_label(name: &str) -> String {
@@ -148,7 +149,15 @@ fn safe_label(name: &str) -> String {
         })
         .collect()
 }
-fn metadata(index: &Index, ids: &[Id], names: bool) -> Reply<Vec<serde_json::Value>> {
+fn metadata(
+    index: &Index,
+    ids: &[Id],
+    names: bool,
+    scanned_at: u64,
+) -> Reply<Vec<serde_json::Value>> {
+    // Prefer rounded relative times to exact timestamps. Keep the reference
+    // fixed for the snapshot so preview and send always agree across midnight.
+    let days = |time| (time != 0 && time <= scanned_at).then(|| (scanned_at - time) / 86_400);
     if ids.len() > MAX_FILES {
         return Err(format!("一次最多提供 {MAX_FILES} 项"));
     }
@@ -156,8 +165,8 @@ fn metadata(index: &Index, ids: &[Id], names: bool) -> Reply<Vec<serde_json::Val
         let e=index.get(id).map_err(explain)?;
         let mut item=json!({
             "序号":n+1,"类型":if e.is_dir(){"目录"}else{"文件"},
-            "逻辑字节":e.size,"分配字节":e.allocated,"上次修改_秒时间戳":e.modified(),
-            "上次访问_秒时间戳":e.accessed(),"保护原因":e.lock_reason(),"扫描不完整":e.incomplete()
+            "逻辑字节":e.size,"分配字节":e.allocated,"扫描时距上次修改天数":days(e.modified()),
+            "扫描时距上次访问天数":days(e.accessed()),"保护原因":e.lock_reason(),"扫描不完整":e.incomplete()
         });
         if e.is_dir() {item["直接子项"]=json!(e.child_count());}
         // A scan root can be a drive letter or UNC path. Never serialize it.
@@ -184,8 +193,22 @@ fn context(session: &Session, scope: &Scope) -> Reply<String> {
             data["内容比对"] = json!({"重复组数":duplicates.stats.groups,"多余副本数":duplicates.stats.extra_files,"副本逻辑字节":duplicates.stats.extra_bytes});
         }
     }
+    if let Some(position) = scope.group {
+        let (_, duplicates) = session.matched(generation)?;
+        let g = duplicates
+            .groups
+            .get(position)
+            .ok_or("查重结果已更新，请重新选择")?;
+        if scope.ids.len() > MAX_FILES
+            || scope.ids.len() < 2
+            || !scope.ids.iter().all(|id| g.files.contains(id))
+        {
+            return Err("查重结果已更新，请重新选择".into());
+        }
+        data["内容比对"] = json!({"下列项目内容相同":true,"该组共计":g.files.len(),"多余副本逻辑字节":g.extra_bytes()});
+    }
     if !scope.ids.is_empty() {
-        data["项目"] = json!(metadata(index, &scope.ids, scope.names)?);
+        data["项目"] = json!(metadata(index, &scope.ids, scope.names, snap.scanned_at)?);
     }
     serde_json::to_string_pretty(&data).map_err(explain)
 }
@@ -266,14 +289,16 @@ mod tests {
             .children()
             .next()
             .unwrap();
-        let hidden = metadata(&index, &[id], false).unwrap();
+        let now = lumadisk_core::now_seconds();
+        let hidden = metadata(&index, &[id], false, now).unwrap();
+        assert_eq!(hidden[0]["扫描时距上次修改天数"], 0);
         assert!(!hidden[0].to_string().contains("private"));
-        let visible = metadata(&index, &[index.home(), id], true).unwrap();
+        let visible = metadata(&index, &[index.home(), id], true, now).unwrap();
         assert!(visible[0].get("名称").is_none());
         assert_eq!(visible[1]["名称"], "private.txt");
         assert!(!visible[1].to_string().contains("SECRET DATA"));
         assert!(!visible[1].to_string().contains("path"));
-        assert!(metadata(&index, &[id; MAX_FILES + 1], true).is_err());
+        assert!(metadata(&index, &[id; MAX_FILES + 1], true, now).is_err());
     }
     #[test]
     fn switching_provider_never_forwards_an_existing_key() {

@@ -24,6 +24,7 @@ struct Job {
     id: u64,
     kind: Kind,
     control: Arc<Control>,
+    on_finish: Option<Box<dyn FnOnce() + Send>>,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +70,7 @@ type CachedQuery = Option<(Query, Arc<[Id]>)>;
 pub struct Snapshot {
     pub generation: u64,
     pub index: Index,
+    pub scanned_at: u64,
     cache: Mutex<CachedQuery>,
 }
 
@@ -128,6 +130,8 @@ struct Inner {
     last: Option<Completion>,
     snapshot: Option<Arc<Snapshot>>,
     dupes: Option<Arc<Duplicates>>,
+    // Cleanup must cover earlier matches even after the display filter changes.
+    known: Option<Arc<Duplicates>>,
     review: Option<(u64, CleanupPlan)>,
     job: Option<Job>,
     workers: usize,
@@ -169,6 +173,7 @@ impl Inner {
             id,
             kind,
             control: control.clone(),
+            on_finish: None,
         });
         Ok((id, control))
     }
@@ -185,9 +190,44 @@ pub struct Session(Arc<Shared>);
 
 enum Output {
     Scanned(Index, usize),
-    Matched(Duplicates),
+    Matched(Arc<Duplicates>, Arc<Duplicates>),
     Cleaned(CleanupReport),
 }
+/// A completed scan fixes the set of file IDs. Reuse its most inclusive
+/// match set. If a read failed in both passes, keep every old group with
+/// missing IDs as an additional constraint. This runs outside the state lock.
+fn known_matches(previous: Option<Arc<Duplicates>>, current: &Arc<Duplicates>) -> Arc<Duplicates> {
+    let Some(old) = previous else {
+        return current.clone();
+    };
+    if current.stats.skipped == 0 && current.stats.minimum <= old.stats.minimum {
+        return current.clone();
+    }
+    if old.stats.skipped == 0 && old.stats.minimum <= current.stats.minimum {
+        return old;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for g in &current.groups {
+        seen.extend(g.files.iter().copied());
+    }
+    let mut groups = current.groups.clone();
+    for g in &old.groups {
+        if g.files.iter().any(|id| !seen.contains(id)) {
+            seen.extend(g.files.iter().copied());
+            groups.push(g.clone());
+        }
+    }
+    Arc::new(Duplicates {
+        groups,
+        // Internal coverage only. The UI always reads the current pass.
+        stats: DuplicateStats {
+            minimum: current.stats.minimum.min(old.stats.minimum),
+            skipped: 1,
+            ..Default::default()
+        },
+    })
+}
+
 impl Session {
     fn inner(&self) -> MutexGuard<'_, Inner> {
         self.0.state.lock().unwrap()
@@ -210,6 +250,20 @@ impl Session {
             progress: j.control.progress(),
         })
     }
+    /// Notify a native host once, even if the job ended between the initial
+    /// status request and listener registration. No idle polling is needed.
+    pub fn on_finish(&self, id: u64, notify: impl FnOnce() + Send + 'static) {
+        let mut state = self.inner();
+        if let Some(job) = state.job.as_mut().filter(|job| job.id == id) {
+            if job.on_finish.is_none() {
+                job.on_finish = Some(Box::new(notify));
+            }
+        } else {
+            drop(state);
+            notify();
+        }
+    }
+
     pub fn status(&self) -> Status {
         self.status_for(None)
     }
@@ -280,17 +334,23 @@ impl Session {
                         state.roots = index.roots().map(PathBuf::from).collect();
                         state.snapshot = Some(Arc::new(Snapshot {
                             generation: id,
+                            scanned_at: lumadisk_core::now_seconds(),
                             index,
                             cache: Mutex::new(None),
                         }));
                         state.dupes = None;
+                        state.known = None;
                         state.workers = workers;
                     }
-                    Ok(Output::Matched(dupes)) => state.dupes = Some(Arc::new(dupes)),
+                    Ok(Output::Matched(dupes, known)) => {
+                        state.dupes = Some(dupes);
+                        state.known = Some(known);
+                    }
                     Ok(Output::Cleaned(report)) => {
                         if report.moved != 0 {
                             state.snapshot = None;
                             state.dupes = None;
+                            state.known = None;
                         }
                         last.report = Some(report);
                     }
@@ -298,6 +358,10 @@ impl Session {
                     Err(e) => last.error = Some(explain(e)),
                 }
                 state.last = Some(last);
+                drop(state);
+                if let Some(notify) = active.on_finish {
+                    notify();
+                }
             });
         if let Err(e) = result {
             self.inner().job = None;
@@ -362,6 +426,7 @@ impl Session {
         let snapshot = state.snapshot(generation)?;
         let (id, ctl) = state.begin(Kind::Duplicates)?;
         let workers = state.workers.min(6);
+        let previous = state.known.clone();
         drop(state);
         let shared = self.0.clone();
         self.launch(id, move || {
@@ -372,7 +437,11 @@ impl Session {
                 &ctl,
                 &mut cache,
             )
-            .map(Output::Matched)
+            .map(|result| {
+                let current = Arc::new(result);
+                let known = known_matches(previous, &current);
+                Output::Matched(current, known)
+            })
         })
     }
 
@@ -385,7 +454,7 @@ impl Session {
             state.idle()?;
             (
                 state.snapshot(generation)?,
-                state.dupes.clone(),
+                state.known.clone(),
                 state.serial,
             )
         };

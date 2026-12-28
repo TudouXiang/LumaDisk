@@ -1,5 +1,5 @@
 import {bytes,color,escape,percent,size,safeName,shorten,clamp} from "./common.js"
-import {tau,start,radial,tiles} from "./geometry.js"
+import {tau,start,radial,tiles,radialMotion,boundary} from "./geometry.js"
 
 export function reducedMotion(){
   return document.documentElement.dataset.motion==="off" || matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -13,6 +13,25 @@ function line(c,x,y,r,a,b,stroke,width,cap="butt") {
   c.lineCap=cap
   c.strokeStyle=stroke
   c.stroke()
+}
+function sector(c,x,y,r,a,b,fill,width){
+  const inner=r-width/2,outer=r+width/2,sweep=b-a
+  if(sweep<=0||inner<=0)return
+  const corner=Math.min(2.6,width*.17,inner*sweep*.21)
+  if(corner<.9){line(c,x,y,r,a,b,fill,width);return}
+  const edge=(r,t)=>[x+r*Math.cos(t),y+r*Math.sin(t)]
+  const curve=(r,t,r2,t2)=>c.quadraticCurveTo(...edge(r,t),...edge(r2,t2))
+  c.fillStyle=fill
+  c.beginPath()
+  c.arc(x,y,outer,a+corner/outer,b-corner/outer)
+  curve(outer,b,outer-corner,b)
+  c.lineTo(...edge(inner+corner,b))
+  curve(inner,b,inner,b-corner/inner)
+  c.arc(x,y,inner,b-corner/inner,a+corner/inner,true)
+  curve(inner,a,inner+corner,a)
+  c.lineTo(...edge(outer-corner,a))
+  curve(outer,a,outer,a+corner/outer)
+  c.closePath();c.fill()
 }
 function ticks(c,x,y,r,muted) {
   c.strokeStyle=muted
@@ -49,7 +68,7 @@ function fit(c,text,width){
 }
 
 export class Chart {
-  constructor(host,root,mode,{activate,hover,home,up}={}){
+  constructor(host,root,mode,{activate,hover,home,up,previous}={}){
     this.host=host
     this.root=root
     this.mode=mode
@@ -66,6 +85,8 @@ export class Chart {
     this.center=host.querySelector(".chart-center")
     this.tip=host.querySelector(".chart-tip")
     this.arcs=radial(root,mode==="donut"?1:3)
+    this.motion=radialMotion(previous,root,this.arcs)
+    if(this.motion&&this.time)this.time=this.motion.kind==="same"?200:310
     this.focus=null
     this.items=[]
     this.frame=0
@@ -186,16 +207,15 @@ export class Chart {
       const mid=inside+band*(level+.5)
       const active=focus?.key===key
       const exact=focus?.part.id===part.id && Boolean(focus.part.rest)===Boolean(part.rest)
-      const width=Math.max(2,band-(r>.1?3:1))
-      const gap=Math.min(1.3/mid,sweep*.13)
+      const width=Math.max(2,band-(r>145?2.7:2))
+      const left=boundary(at,this.motion,p),right=boundary(at+sweep,this.motion,p)
+      const gap=Math.min(1.1/mid,(right-left)*.13)
       const alpha=level===0?1:level===1?.85-(index%4)*.095:.66-(index%3)*.09
       const opacity=focus&&!active?.28:exact?1:alpha
       c.globalAlpha=opacity
       const radius=mid*(.96+.04*p)+(exact&&level===layers-1?1.5:0)
-      const from=start+(at-start)*p+gap
-      const to=start+(at-start+sweep)*p-gap
-      line(c,x,y,radius,from,to,shade,width+(exact?1.4:0))
-      this.items.push({...arc,mid,width:band})
+      sector(c,x,y,radius,left+gap,right-gap,shade,width+(exact?1.1:0))
+      this.items.push({...arc,at:left,sweep:right-left,mid:radius,width:band})
     }
     c.globalAlpha=1
   }
