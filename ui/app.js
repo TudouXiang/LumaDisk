@@ -2,6 +2,7 @@ import {Chart} from "./chart.js"
 import {bytes,clamp,escape as esc,icon,number} from "./common.js"
 import * as v from "./views.js"
 import * as dialogs from "./dialogs.js"
+import * as assistant from "./assistant.js"
 
 const $=selector=>document.querySelector(selector)
 const root=$("#page")
@@ -18,7 +19,7 @@ const s={
   map:{...defaults(),folder:0,mode:pref("mode","sunburst")},idle:idleDefaults(),search:defaults(),
   copies:{minimum:Number(pref("minimum",1048576)),policy:"newest",offset:0},tray:{offset:0},
   theme:pref("theme","dark"),motion:pref("motion","on"),workers:Number(pref("workers",0)),
-  space:pref("space","logical")
+  space:pref("space","logical"),toTray:pref("close","exit")==="tray",hasTray:false,now:0
 }
 let chart,view,review,pollTimer,searchTimer,toastTimer,pendingScan,copyPage
 let epoch=0,rowEpoch=0,pollSeq=0,last=0,nextPage=null,launching=false
@@ -37,6 +38,14 @@ function fail(e){
   notify(e?.message||String(e),true,6500)
 }
 function launch(operation){Promise.resolve().then(operation).catch(fail)}
+let previousPolicy=""
+async function syncWindow(force=false){
+  const pending=s.selected.size>0
+  const key=String(s.toTray)+pending
+  if(!force&&previousPolicy===key)return
+  previousPolicy=key
+  s.hasTray=await invoke("window_policy",{pending,toTray:s.toTray})
+}
 function updateTheme(){
   const mode=s.theme==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):s.theme
   document.documentElement.dataset.theme=mode
@@ -45,9 +54,12 @@ function updateTheme(){
   $("#theme").title=mode==="dark"?"切换浅色":"切换深色"
   $("#theme").setAttribute("aria-label",$("#theme").title)
   chart?.refreshColors()
+  launch(()=>invoke("window_theme",{mode:s.theme}))
 }
 function chrome(){
   $("#nav").innerHTML=v.nav(s)
+  $("#assistant").innerHTML=icon("spark",19)+"<span>AI 助手</span>"
+  launch(syncWindow)
   $("#scope").innerHTML=v.scope(s)
   $("#header").innerHTML=v.header(s)
   $("#preferences").innerHTML=icon("settings",18)+"偏好设置"
@@ -136,7 +148,7 @@ function query(){
     text:f.text,sort:f.sort,ascending:f.sort!=="size",kind:f.kind,extension:f.extension,
     space:map?s.space:"logical",folder:map?s.map.folder:null,
     minBytes:idle?Math.round(f.mb*1048576):0,
-    before:idle&&f.days?Math.floor(Date.now()/1000)-f.days*86400:0,
+    before:idle&&f.days?Math.max(1,s.now-f.days*86400):0,
     time:idle?f.time:"modified",onlyEligible:idle&&f.onlyEligible
   }
 }
@@ -155,6 +167,7 @@ async function loadRows(){
     results.innerHTML=v.copyGroups(s,answer,groupLimit)
   }else{
     $("#result-count").textContent=number(answer.total)+" 项"
+    if(s.page==="idle")$("#idle-hint").textContent=v.idleHint(s.idle)
     results.innerHTML=v.filteredRows(s,answer,limit)
   }
 }
@@ -234,6 +247,8 @@ async function poll(initial=false){
   const end=status.last
   let shouldRender=initial||oldJob!==s.job?.id||oldGeneration!==s.snapshot?.generation
   if(oldGeneration!==s.snapshot?.generation) {
+    assistant.clearContext()
+    s.now=Math.floor(Date.now()/1000)
     s.selected.clear()
     s.tray.offset=0
     s.idle.offset=0
@@ -242,7 +257,7 @@ async function poll(initial=false){
     s.map.offset=0
     s.map.text=""
     s.map.folder=s.snapshot?.home??0
-    if(dialogs.isOpen())dialogs.closeDialog()
+    if(dialogs.isOpen()&&!$(".preferences[open],.ai-config[open]"))dialogs.closeDialog()
   }
   if(initial&&(s.job||s.snapshot))s.page="map"
   let chain=false
@@ -268,7 +283,7 @@ async function poll(initial=false){
     }
   }
   updateActivity()
-  if(s.job)pollTimer=setTimeout(()=>launch(poll),160)
+  if(s.job)pollTimer=setTimeout(()=>launch(poll),document.hidden?750:160)
   if(shouldRender)await render()
   if(chain&&!s.job)await startDuplicates()
 }
@@ -285,8 +300,10 @@ async function start(cmd,args,target=null){
 async function startDuplicates(){
   if(!s.snapshot||s.job)return
   const generation=s.snapshot.generation
-  const id=await invoke("duplicates",{generation,minimum:s.copies.minimum})
-  if(id)await poll()
+  if(launching){
+    const id=await invoke("duplicates",{generation,minimum:s.copies.minimum})
+    if(id)await poll()
+  }else await start("duplicates",{generation,minimum:s.copies.minimum})
 }
 async function choose(type,value,confirmed=false){
   if(s.job||launching)return
@@ -319,6 +336,7 @@ function updateChoice(el,id){
   el.innerHTML=icon(chosen?"check":"add",15)
 }
 function refreshChoices(){
+  launch(syncWindow)
   document.querySelectorAll(".toggle-item").forEach(el=>updateChoice(el,Number(el.dataset.value)))
   $("#nav-count").textContent=number(s.selected.size)
   $("#nav-count").classList.toggle("lit",s.selected.size>0)
@@ -351,12 +369,15 @@ async function suggest(group){
 async function handle(el) {
   const {action:a,value}=el.dataset
   const id=Number(value)
+  if(a.startsWith("ai-"))return assistant.action(s,a,value)
   switch(a){
     case "nav":
       s.page=value
       await render()
       break
     case "preferences": dialogs.preferences(s);break
+    case "hide-window":await invoke("hide_to_tray");dialogs.closeDialog();break
+    case "quit-app":await invoke("quit_app");break
     case "theme":
       s.theme=document.documentElement.dataset.theme==="dark"?"light":"dark"
       save("theme",s.theme);updateTheme();break
@@ -405,7 +426,13 @@ async function handle(el) {
       break
     }
     case "clear-selection":s.selected.clear();s.tray.offset=0;await render();break
-    case "confirm":if(review)dialogs.confirmReview(review);break
+    case "confirm":{
+      const current=review
+      if(!current||s.job)return
+      const rows=await invoke("details",{generation:s.snapshot.generation,ids:current.ids.slice(0,8)})
+      if(current===review&&s.page==="tray")dialogs.confirmReview(current,rows)
+      break
+    }
     case "apply":
       if(review?.token!==id||!s.snapshot||s.job)break
       dialogs.closeDialog()
@@ -415,7 +442,9 @@ async function handle(el) {
     case "do-clear":
       dialogs.closeDialog()
       await invoke("clear_index")
+      assistant.clearContext()
       s.page="home";s.selected.clear();s.snapshot=null
+      await poll()
       s.search=defaults();s.idle=idleDefaults();s.map.text="";copyPage=null
       await render();notify("本次扫描记录已清除")
       break
@@ -426,6 +455,7 @@ async function input(el){
   const f=s[s.page]
   switch(id){
     case "pref-theme":s.theme=value;save("theme",value);updateTheme();return
+    case "pref-close":s.toTray=value==="tray";save("close",value);await syncWindow();return
     case "pref-motion":s.motion=value;save("motion",value);updateTheme();return
     case "workers":s.workers=Number(value);save("workers",value);return
     case "space":s.space=value;save("space",value);s.map.offset=0;await render();return
@@ -469,7 +499,9 @@ document.addEventListener("change",e=>{
 })
 document.addEventListener("keydown",e=>{
   if(dialogs.isOpen())return
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"&&s.snapshot){
+  if((e.ctrlKey||e.metaKey)&&e.key===","){
+    e.preventDefault();dialogs.preferences(s)
+  }else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"&&s.snapshot){
     e.preventDefault()
     s.page="search";launch(render)
   }else if(e.altKey&&e.key==="ArrowUp"){
@@ -493,8 +525,17 @@ document.addEventListener("contextmenu",e=>{
   if(row){e.preventDefault();launch(()=>details(Number(row.dataset.row)))}
 })
 matchMedia("(prefers-color-scheme: light)").addEventListener("change",updateTheme)
+async function nativeAction(action){
+  await poll()
+  if(action==="close"||action==="quit"){
+    if(s.job||s.selected.size)dialogs.exitPrompt(s,action==="quit")
+    else await invoke("quit_app")
+  }else if(action==="preferences"&&!dialogs.isOpen())dialogs.preferences(s)
+  else if((action==="pick"||action==="rescan")&&!dialogs.isOpen()&&!s.job)await choose(action)
+}
 updateTheme()
 launch(async ()=>{
+  if(window.__TAURI__?.event)await window.__TAURI__.event.listen("luma-shell",event=>launch(()=>nativeAction(event.payload)))
   await render()
   await Promise.all([refreshDrives(),poll(true)])
 })

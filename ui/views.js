@@ -199,6 +199,11 @@ export function mapRows(s,page,view,limit){
 }
 
 const kindSelect=key=>select("kind","项目类型",[["all","全部类型"],["file","仅文件"],["folder","仅目录"]],key)
+export function idleHint(f){
+  if(!f.days)return "当前只按大小和其他筛选条件显示，未限制闲置天数。"
+  const basis=f.time==="modified"?"目录按自身及后代的最近修改时间判断。未修改不代表未使用。":"以访问和修改时间中较新的一项为准。部分系统不会及时记录访问时间。"
+  return basis+" 已排除扫描不完整的目录。"
+}
 export function filterFrame(s) {
   const idle=s.page==="idle", f=s[s.page]
   const numbers=idle?`<div class="filters">
@@ -218,7 +223,7 @@ export function filterFrame(s) {
       ${bySort(s)}
       <span id="result-count" class="muted"></span>
     </div>
-    ${idle?`<div class="explanation">${icon("info",15)}${f.time==="modified"?"目录按自身及后代的最近修改时间判断。未修改不代表未使用。":"以访问和修改时间中较新的一项为准。部分系统不会及时记录访问时间。"}${f.days?" 已排除扫描不完整的目录。":""}</div>`:""}
+    ${idle?`<div class="explanation">${icon("info",15)}<span id="idle-hint">${idleHint(f)}</span></div>`:""}
     <div class="result-zone" id="results"><div class="loading">${spinner()}</div></div>
   </div>`
 }

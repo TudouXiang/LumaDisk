@@ -202,6 +202,13 @@ impl Session {
         let snapshot = state.snapshot(generation)?;
         Ok((snapshot, state.dupes.clone().ok_or("请先查找重复文件")?))
     }
+    pub fn current_job(&self) -> Option<Live> {
+        self.inner().job.as_ref().map(|j| Live {
+            id: j.id,
+            kind: j.kind,
+            progress: j.control.progress(),
+        })
+    }
     pub fn status(&self) -> Status {
         let state = self.inner();
         let snapshot = state.snapshot.as_ref().map(|s| {

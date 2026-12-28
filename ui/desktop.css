@@ -1,0 +1,107 @@
+/* Native window companions. Keep each corner concentric with its container. */
+:root{
+  --control-radius:10px;--inside-radius:13px;--dialog-radius:22px;
+  --shadow:0 24px 84px #03060c66,0 3px 14px #03060c30;
+}
+:root[data-theme=light]{--shadow:0 26px 80px #26396530,0 3px 16px #26396512}
+#assistant{margin-top:6px}
+#assistant .glyph,.ask-about .glyph:first-child{color:var(--teal)}
+#assistant:hover{background:var(--soft);color:var(--ink)}
+button:focus-visible{outline-offset:-3px}
+#modal{border-radius:var(--dialog-radius);box-shadow:var(--shadow);max-height:min(90vh,860px);outline:none}
+#modal[open]{animation:dialog-in .21s var(--ease)}
+#modal::backdrop{background:#070a1287;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+:root[data-theme=light] #modal::backdrop{background:#3142624a}
+@keyframes dialog-in{from{opacity:.15;transform:translateY(7px) scale(.974)}to{opacity:1;transform:none}}
+#modal .dlg-body{overscroll-behavior:contain;overflow-wrap:anywhere}
+#modal .dlg-head{padding:21px 25px 15px}
+.dlg-bottom{padding:16px 25px 19px;flex-wrap:wrap;gap:9px}
+.dlg-bottom .plain:first-child{margin-right:auto}
+.dlg-head .icon{margin-right:-6px;border-radius:50%}
+.dlg-head .icon:hover{background:var(--soft)}
+.dlg-bottom .btn{min-width:74px}
+.dlg-body .note{line-height:1.65}
+.prefs{padding-top:1px}
+.pref-row{padding:12px 0}
+.pref-row:first-child{padding-top:3px}
+.pref-row .btn{min-width:126px}
+.confirm-recycle .confirm-head{padding:12px 15px;margin:0 0 14px;border-radius:var(--inside-radius);background:color-mix(in srgb,var(--bad) 9%,var(--panel))}
+.confirm-recycle .confirm-head .glyph{color:var(--bad)}
+.confirm-list{max-height:25vh;overflow:auto}
+.confirm-item{display:flex;align-items:center;gap:10px;padding:8px 0;font-size:12px;border-bottom:1px solid var(--fine)}
+.confirm-item bdi{overflow-wrap:anywhere;user-select:text}
+.confirm-item span{margin-left:auto;white-space:nowrap;color:var(--muted)}
+.confirm-list small{display:block;margin:10px 0;color:var(--muted)}
+.exit-message,.ai-notice{display:flex;align-items:flex-start;gap:12px;font-size:13px}
+.exit-message p{margin:0}
+.exit-message .glyph{color:var(--accent);margin-top:2px}
+.ask-about{display:flex;margin:15px auto 5px;width:100%;height:38px;border-radius:var(--control-radius);background:var(--soft);color:var(--secondary);font-size:13px}
+.ask-about:hover{background:var(--hover);color:var(--ink)}
+#modal.ai-chat{width:min(695px,92vw);height:min(735px,91vh)}
+.ai-chat .dlg-body{display:flex;flex-direction:column;flex:1;padding:0 23px 16px}
+.ai-provider,.ai-controls,.ai-input,.ai-prompts,.ai-options,.ai-meta,.ai-key-options{display:flex;align-items:center;gap:10px}
+.ai-provider{font-size:12px;padding:0 0 9px;border-bottom:1px solid var(--border);color:var(--muted);flex:none}
+.ai-controls{margin-left:auto;gap:3px}
+.ai-provider .tag{display:flex;align-items:center;gap:4px;padding:4px 7px;border-radius:7px}
+.ai-prompts{flex-wrap:wrap;justify-content:center}
+.ai-welcome{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px 4px;min-height:min-content}
+.ai-welcome .ai-mark{height:50px;width:50px;border-radius:17px;display:grid;place-items:center;background:color-mix(in srgb,var(--teal) 12%,transparent);color:var(--teal)}
+.ai-welcome h3{font-size:19px;color:var(--ink);margin:1px 0 0}
+.ai-welcome p{font-size:13px;margin:0 0 6px}
+.ai-welcome .btn{height:33px;font-size:12px}
+.ai-welcome .primary{height:37px;font-size:13px;margin-top:5px}
+#ai-transcript{display:flex;flex-direction:column;min-height:85px;flex:1;overflow:auto;padding:4px 5px;gap:12px;overscroll-behavior:contain}
+.ai-message{padding:12px 15px;max-width:96%;line-height:1.85;user-select:text;font-size:14px;border-radius:15px;flex:none}
+.ai-message>div{white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-message:first-child{margin-top:15px}
+.ai-message:last-child{margin-bottom:16px}
+.ai-message>b{font-size:12px;display:block;padding-bottom:5px}
+.ai-message.assistant{border-top-left-radius:5px;background:var(--raised);align-self:flex-start}
+.ai-message.assistant b{color:var(--teal)}
+.ai-message.user{border-top-right-radius:5px;align-self:flex-end;background:var(--selected);color:var(--ink)}
+.ai-message.user b{color:var(--accent)}
+#ai-compose{position:relative;border-top:1px solid var(--border);padding-top:12px;flex:none}
+.ai-options{flex-wrap:wrap;margin-bottom:11px;gap:13px;font-size:12px}
+.ai-options .check,.ai-key-options .check{font-size:12px}
+.ai-options details{margin-left:auto}
+.ai-options summary{display:inline-flex;gap:5px;align-items:center;padding:5px 0;color:var(--accent);font-size:12px}
+.ai-options details[open] .glyph{transform:rotate(180deg)}
+#context-preview{user-select:text;position:absolute;z-index:3;bottom:100%;right:0;max-width:100%;width:100%;max-height:34vh;overflow:auto;box-shadow:var(--shadow);border:1px solid var(--border);background:var(--raised);border-radius:14px;color:var(--secondary);padding:13px 17px;white-space:pre-wrap;font:12px/1.7 var(--body)}
+.ai-input{align-items:flex-end;gap:10px;background:var(--base);border:1px solid var(--border);border-radius:15px;padding:10px}
+.ai-input:focus-within,.ai-field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+.ai-input textarea{user-select:text;padding:2px 4px;resize:none;background:none;outline:none;flex:1;min-width:0;border:0;font:14px/1.6 var(--body);color:var(--ink);height:60px}
+.ai-meta{justify-content:space-between;line-height:1.4;padding:10px 2px 0;color:var(--muted)}
+.ai-meta small{font-size:11px}
+.ai-settings .note{margin-top:12px}
+.ai-notice{padding:13px 15px;background:var(--soft);border-radius:var(--inside-radius);margin-bottom:17px}
+.ai-notice .glyph{color:var(--teal)}
+.ai-notice small{display:block;color:var(--muted);line-height:1.6;margin-top:3px}
+.ai-field{display:flex;flex-direction:column;gap:6px;margin:12px 0 0;font-size:13px;font-weight:550;color:var(--secondary)}
+.ai-field:has(:focus-visible){outline:0}
+.ai-field input:not([type="checkbox"]){flex:none;border-radius:var(--control-radius);border:1px solid var(--border);background:var(--base);height:39px;line-height:1;padding:0 12px;font-weight:400;font-size:13px;transition:border-color .18s,box-shadow .18s}
+.ai-key-options{margin:15px 0;justify-content:space-between}
+#connection-status,#ai-error{font-size:12px;color:var(--teal);margin-top:11px;line-height:1.5;user-select:text}
+#connection-status:empty{display:none}
+#connection-status.bad,#ai-error{color:var(--bad)}
+@media(max-height:700px){
+  #modal .dlg-head{padding:16px 22px 12px}
+  .dlg-bottom{padding:12px 22px}
+  .pref-row{padding:9px 0}
+  .ai-welcome{gap:9px;padding:12px 4px}
+  .ai-welcome .ai-mark{display:none}
+  .ai-input textarea{height:42px}
+  .ai-chat .dlg-body{padding-bottom:11px}
+}
+@media(max-width:830px){#assistant{justify-content:center}}
+@media(max-width:680px){#assistant{margin-top:0}.ai-options{gap:7px}}
+:root[data-motion="off"] #modal::backdrop{animation:none}
+
+@media(max-height:700px){
+  #modal.preferences .dlg-body{padding-bottom:13px}
+  .prefs .note,.shortcuts{margin-top:11px}
+  .pref-row{padding:7px 0}
+  #modal.ai-config .dlg-body{padding-bottom:12px}
+  .ai-notice{padding:10px 13px;margin-bottom:10px}
+  .ai-field{margin-top:9px}
+  .ai-key-options{margin:11px 0}
+}

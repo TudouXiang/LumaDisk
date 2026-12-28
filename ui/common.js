@@ -49,6 +49,8 @@ export function safeName(value) {
   return escape(String(value).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,"�"))
 }
 const icons={
+  spark:'<path d="M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4ZM19 2v6m-3-3h6M20 16v5m-2.5-2.5h5"/>',
+  hide:'<rect x="3" y="4" rx="2" width="18" height="14"/><path d="M9 11l3 3 3-3M12 7v7M8 21h8"/>',
   dashboard:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   chart:'<path d="M10 3a9 9 0 1 0 11 11H10Z"/><path d="M14 3a8 8 0 0 1 7 7h-7Z"/>',
   donut:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 3v4.5M16.5 12H21M5.7 18.3l3.1-3.1"/>',

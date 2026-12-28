@@ -3,13 +3,14 @@
 mod assistant;
 mod native;
 mod session;
+mod shell;
 use lumadisk_core::{DuplicateGroup, Id, Index, Query, Row, Segment, Space};
 use native::Drive;
 use serde::Serialize;
 use session::{Page, Reply, Review, Session, Status, explain, page};
 use std::io::Read;
 use std::path::PathBuf;
-use tauri::{Manager, State};
+use tauri::State;
 
 async fn worker<T: Send + 'static>(work: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
     tauri::async_runtime::spawn_blocking(work)
@@ -24,8 +25,10 @@ async fn drives(state: State<'_, Session>) -> Reply<Vec<Drive>> {
     Ok(drives)
 }
 #[tauri::command]
-fn status(state: State<'_, Session>) -> Status {
-    state.status()
+fn status(app: tauri::AppHandle, state: State<'_, Session>) -> Status {
+    let status = state.status();
+    shell::update(&app, &status);
+    status
 }
 #[tauri::command]
 fn scan_drives(state: State<'_, Session>, keys: Vec<String>, workers: usize) -> Reply<u64> {
@@ -325,12 +328,14 @@ fn main() {
     tauri::Builder::default()
         .manage(session)
         .manage(assistant::Assistant::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                window.state::<Session>().close();
-            }
-        })
+        .manage(shell::WindowPolicy::default())
+        .setup(shell::setup)
+        .on_window_event(shell::window_event)
         .invoke_handler(tauri::generate_handler![
+            shell::window_policy,
+            shell::window_theme,
+            shell::hide_to_tray,
+            shell::quit_app,
             assistant::ai_configure,
             assistant::ai_forget,
             assistant::ai_preview,
@@ -355,6 +360,7 @@ fn main() {
             reveal,
             preview
         ])
-        .run(tauri::generate_context!())
-        .expect("could not start LumaDisk");
+        .build(tauri::generate_context!())
+        .expect("could not start LumaDisk")
+        .run(shell::run_event);
 }
