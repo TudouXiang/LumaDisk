@@ -14,12 +14,12 @@ import subprocess
 import tempfile
 
 
-def create_tree(root: Path, count: int, fanout: int) -> None:
+def create_tree(root: Path, count: int, fanout: int, empty: bool) -> None:
     def make(start: int) -> None:
         folder = root / f"set-{start // fanout:06d}"
         folder.mkdir()
         for i in range(start, min(start + fanout, count)):
-            (folder / f"sample-{i:08d}.dat").write_bytes(i.to_bytes(8, "little"))
+            (folder / f"sample-{i:08d}.dat").write_bytes(b"" if empty else i.to_bytes(8, "little"))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         list(pool.map(make, range(0, count, fanout)))
@@ -55,6 +55,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, help="Existing directory. Never modified.")
     parser.add_argument("--files", type=int, default=20000)
     parser.add_argument("--fanout", type=int, default=200)
+    parser.add_argument("--empty", action="store_true", help="Use empty files to measure metadata only")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 4, 8])
     parser.add_argument("--compare", action="store_true", help="Also benchmark per-file metadata on Windows")
@@ -64,7 +65,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="lumadisk-bench-") as tmp:
         root = args.root or Path(tmp)
         if not args.root:
-            create_tree(root, args.files, args.fanout)
+            create_tree(root, args.files, args.fanout, args.empty)
         expected = None
         for mode in ([False, True] if args.compare else [False]):
             for workers in args.workers:
