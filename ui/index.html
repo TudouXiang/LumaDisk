@@ -1,1 +1,40 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>LumaDisk</title><body>LumaDisk</body></html>
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>LumaDisk</title>
+  <link rel="stylesheet" href="./base.css">
+  <link rel="stylesheet" href="./views.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<div id="shell">
+  <aside>
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke-linecap="round">
+        <path d="M32 20.8A14.3 14.3 0 1 1 15 4" stroke="var(--accent)" stroke-width="4.6"/>
+        <path d="M22 4.25A14.3 14.3 0 0 1 31.7 13.8" stroke="var(--teal)" stroke-width="4.6"/>
+        <path d="M25.5 18A7.5 7.5 0 1 1 18 10.5" stroke="var(--ink)" stroke-width="3.6"/>
+        <circle cx="18" cy="18" r="1.9" fill="var(--teal)"/>
+      </svg>
+      <strong>LumaDisk</strong>
+    </div>
+    <nav id="nav" aria-label="功能"></nav>
+    <div class="sideScope" id="scope"></div>
+    <div class="sideBottom">
+      <button type="button" data-action="preferences" id="preferences"></button>
+      <button type="button" data-action="theme" id="theme" class="icon"></button>
+    </div>
+  </aside>
+  <main>
+    <header id="header"></header>
+    <div id="activity" hidden></div>
+    <section id="page" tabindex="-1"></section>
+    <div id="notification" role="status" aria-live="polite" hidden></div>
+  </main>
+</div>
+<dialog id="modal" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>
