@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assistant;
 mod native;
 mod session;
 use lumadisk_core::{DuplicateGroup, Id, Index, Query, Row, Segment, Space};
@@ -323,12 +324,18 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(session)
+        .manage(assistant::Assistant::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<Session>().close();
             }
         })
         .invoke_handler(tauri::generate_handler![
+            assistant::ai_configure,
+            assistant::ai_forget,
+            assistant::ai_preview,
+            assistant::ai_ask,
+            assistant::ai_stop,
             drives,
             status,
             scan_drives,
