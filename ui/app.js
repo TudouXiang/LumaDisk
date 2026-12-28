@@ -234,7 +234,7 @@ async function poll(initial=false){
   clearTimeout(pollTimer)
   const seq=++pollSeq
   let status
-  try{status=await invoke("status")}
+  try{status=await invoke("status",{following:s.job?.id??null})}
   catch(e){
     if(seq===pollSeq&&s.job)pollTimer=setTimeout(()=>launch(poll),850)
     throw e
@@ -242,7 +242,7 @@ async function poll(initial=false){
   if(seq!==pollSeq)return
   const oldJob=s.job?.id
   const oldGeneration=s.snapshot?.generation
-  s.snapshot=status.snapshot
+  if(!status.progressOnly)s.snapshot=status.snapshot
   s.job=status.job
   const end=status.last
   let shouldRender=initial||oldJob!==s.job?.id||oldGeneration!==s.snapshot?.generation
@@ -267,8 +267,10 @@ async function poll(initial=false){
     if(end.cancelled){notify("任务已取消");nextPage=null}
     else if(end.error){notify(end.error,true,7000);nextPage=null}
     else if(end.report){
-      s.selected.clear()
-      s.page="home"
+      if(end.report.moved){
+        s.selected.clear()
+        s.page="home"
+      }
       dialogs.completion(end.report)
       launch(refreshDrives)
     }else if(end.kind==="scan"&&s.snapshot) {
@@ -290,20 +292,16 @@ async function poll(initial=false){
 async function start(cmd,args,target=null){
   if(s.job||launching)return
   launching=true
-  try{
-    const job=await invoke(cmd,args)
-    if(job==null)return
-    if(target){s.page=target;nextPage=target}
-    await poll()
-  }finally{launching=false}
+  let job
+  try{job=await invoke(cmd,args)}
+  finally{launching=false}
+  if(job==null)return
+  if(target){s.page=target;nextPage=target}
+  await poll()
 }
 async function startDuplicates(){
   if(!s.snapshot||s.job)return
-  const generation=s.snapshot.generation
-  if(launching){
-    const id=await invoke("duplicates",{generation,minimum:s.copies.minimum})
-    if(id)await poll()
-  }else await start("duplicates",{generation,minimum:s.copies.minimum})
+  await start("duplicates",{generation:s.snapshot.generation,minimum:s.copies.minimum})
 }
 async function choose(type,value,confirmed=false){
   if(s.job||launching)return
@@ -420,7 +418,7 @@ async function handle(el) {
       const offset=g.members.items.length
       el.disabled=true
       const page=await invoke("group_members",{generation:s.snapshot.generation,group:id,offset,oldest:s.copies.policy==="oldest"})
-      if(!el.isConnected||epoch<1)return
+      if(!el.isConnected||s.page!=="copies")return
       g.members.items.push(...page.items)
       $("#group-"+id).outerHTML=v.groupRows(s,g)
       break
@@ -498,6 +496,12 @@ document.addEventListener("change",e=>{
   if(e.target.type==="number"&&e.target.id!=="")e.target.value=String(clamp(Math.floor(Number(e.target.value)||0),0,Number(e.target.max)))
 })
 document.addEventListener("keydown",e=>{
+  if(e.key==="F5"||(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="r"){
+    e.preventDefault()
+    if(!dialogs.isOpen()&&s.snapshot)launch(()=>choose("rescan"))
+    else if(!dialogs.isOpen()&&s.page==="home")launch(refreshDrives)
+    return
+  }
   if(dialogs.isOpen())return
   if((e.ctrlKey||e.metaKey)&&e.key===","){
     e.preventDefault();dialogs.preferences(s)
@@ -508,8 +512,6 @@ document.addEventListener("keydown",e=>{
     e.preventDefault();goUp()
   }else if(e.key==="Escape"&&s.page==="search"){
     s.page="map";launch(render)
-  }else if(e.key==="F5"&&s.snapshot){
-    e.preventDefault();launch(()=>choose("rescan"))
   }
 })
 document.addEventListener("pointerover",e=>{

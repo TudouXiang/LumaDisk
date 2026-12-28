@@ -25,8 +25,8 @@ async fn drives(state: State<'_, Session>) -> Reply<Vec<Drive>> {
     Ok(drives)
 }
 #[tauri::command]
-fn status(app: tauri::AppHandle, state: State<'_, Session>) -> Status {
-    let status = state.status();
+fn status(app: tauri::AppHandle, state: State<'_, Session>, following: Option<u64>) -> Status {
+    let status = state.status_for(following);
     shell::update(&app, &status);
     status
 }
@@ -39,8 +39,13 @@ fn rescan(state: State<'_, Session>, workers: usize) -> Reply<u64> {
     state.rescan(workers)
 }
 #[tauri::command]
-async fn pick_folders(state: State<'_, Session>, workers: usize) -> Reply<Option<u64>> {
+async fn pick_folders(
+    window: tauri::WebviewWindow,
+    state: State<'_, Session>,
+    workers: usize,
+) -> Reply<Option<u64>> {
     let Some(items) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .set_title("选择一个或多个文件夹")
         .pick_folders()
         .await
@@ -230,10 +235,13 @@ async fn suggest(
         let mut ids = Vec::new();
         let mut keepers = Vec::new();
         let mut truncated = false;
-        'outer: for (i, g) in dupes.groups.iter().enumerate() {
-            if group.is_some_and(|n| i != n) {
-                continue;
+        let groups = match group {
+            Some(position) => {
+                std::slice::from_ref(dupes.groups.get(position).ok_or("重复文件组已失效")?)
             }
+            None => dupes.groups.as_slice(),
+        };
+        'outer: for g in groups {
             let only = &snap.index;
             if g.removable == 0 {
                 continue;

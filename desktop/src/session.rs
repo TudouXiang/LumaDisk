@@ -59,6 +59,7 @@ pub struct Status {
     pub last: Option<Completion>,
     pub snapshot: Option<Summary>,
     pub can_rescan: bool,
+    pub progress_only: bool,
 }
 
 #[cfg(test)]
@@ -210,7 +211,26 @@ impl Session {
         })
     }
     pub fn status(&self) -> Status {
+        self.status_for(None)
+    }
+    pub fn status_for(&self, following: Option<u64>) -> Status {
         let state = self.inner();
+        let job = state.job.as_ref().map(|j| Live {
+            id: j.id,
+            kind: j.kind,
+            progress: j.control.progress(),
+        });
+        if let Some(id) = following
+            && job.as_ref().is_some_and(|live| live.id == id)
+        {
+            return Status {
+                job,
+                last: None,
+                snapshot: None,
+                can_rescan: !state.roots.is_empty(),
+                progress_only: true,
+            };
+        }
         let snapshot = state.snapshot.as_ref().map(|s| {
             let home = s.index.home();
             let root = s.index.entry(home).unwrap();
@@ -224,12 +244,8 @@ impl Session {
                 duplicates: state.dupes.as_ref().map(|d| d.stats.clone()),
             }
         });
-        let job = state.job.as_ref().map(|j| Live {
-            id: j.id,
-            kind: j.kind,
-            progress: j.control.progress(),
-        });
         Status {
+            progress_only: false,
             job,
             last: state.last.clone(),
             snapshot,

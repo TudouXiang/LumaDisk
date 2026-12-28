@@ -24,7 +24,7 @@ struct Tray {
     stop: MenuItem<Wry>,
     last: Mutex<Option<MenuState>>,
 }
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Clone)]
 struct MenuState {
     text: String,
     idle: bool,
@@ -107,8 +107,9 @@ pub fn update(app: &AppHandle, status: &Status) {
     if last.as_ref() == Some(&next) {
         return;
     }
-    let previous = last.replace(next);
-    let new = last.as_ref().unwrap();
+    let previous = last.replace(next.clone());
+    drop(last);
+    let new = next;
     if previous.as_ref().is_none_or(|old| old.text != new.text) {
         let _ = t.status.set_text(&new.text);
         let _ = t.icon.set_tooltip(Some(format!("LumaDisk · {}", new.text)));
