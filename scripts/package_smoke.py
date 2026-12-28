@@ -16,6 +16,16 @@ import tempfile
 import time
 
 
+def check_nsis(installed: Path, portable: Path):
+    """Compare in memory. Never alter an executable on disk."""
+    binary = portable.read_bytes()
+    plain = b"__TAURI_BUNDLE_TYPE_VAR_UNK"
+    nsis = b"__TAURI_BUNDLE_TYPE_VAR_NSS"
+    if binary.count(plain) != 1 or installed.read_bytes() != binary.replace(plain, nsis, 1):
+        raise RuntimeError("The NSIS payload differs beyond its required package type marker")
+    print("NSIS payload exactly matches the portable build except for its package type")
+
+
 def check_cli(cli: Path, root: Path):
     result = subprocess.run(
         [str(cli.resolve()), "--duplicates", "--min-bytes", "1", "--repeat", "2", "--", str(root)],
@@ -115,7 +125,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("--desktop", type=Path)
+    parser.add_argument("--nsis", nargs=2, type=Path, metavar=("INSTALLED", "PORTABLE"))
     args = parser.parse_args()
+    if args.nsis:
+        check_nsis(*args.nsis)
     with tempfile.TemporaryDirectory(prefix="lumadisk-package-") as tmp:
         root = Path(tmp) / "示例"
         (root / "archive").mkdir(parents=True)

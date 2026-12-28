@@ -81,15 +81,18 @@ jobs:
           if ($proc.ExitCode -ne 0) { throw "NSIS exit code $($proc.ExitCode)" }
           if (!(Get-WebViewRuntimeVersion)) { throw "The installer did not provision WebView2" }
           Write-Output "WebView2 after setup $(Get-WebViewRuntimeVersion)"
-          $installed = Get-FileHash -LiteralPath "$dir\lumadisk.exe"
-          $built = Get-FileHash -LiteralPath 'target\release\lumadisk.exe'
-          if ($installed.Hash -ne $built.Hash) { throw 'NSIS executable mismatch' }
+          # Tauri stamps its bundle type inside the installed binary and
+          # restores the original build for the portable version.
+          python scripts/package_smoke.py target/release/lumadisk-cli.exe --nsis "$dir\lumadisk.exe" target/release/lumadisk.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check the portable CLI, WebView2, read-only AI and native tray
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           PYTHONUTF8: "1"
         run: |
+          $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+          $env:TMP = $env:TEMP
           python -m pip install --disable-pip-version-check playwright==1.59.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive packages/LumaDisk-Windows-x64-portable.zip -DestinationPath verified

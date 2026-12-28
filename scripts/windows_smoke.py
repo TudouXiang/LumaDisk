@@ -44,6 +44,9 @@ def launch(executable: Path, root: Path):
     env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
         f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
     )
+    if env.get("GITHUB_ACTIONS") == "true":
+        # The hosted Windows desktop may not offer a hardware graphics context.
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += " --disable-gpu"
     env["WEBVIEW2_USER_DATA_FOLDER"] = str(root.parent / "profile")
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -55,16 +58,20 @@ def launch(executable: Path, root: Path):
 
 def attach(pw, proc, port):
     endpoint = f"http://127.0.0.1:{port}"
+    local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"Unexpected exit {proc.returncode}")
         try:
-            with urllib.request.urlopen(endpoint + "/json/version", timeout=0.4):
+            with local.open(endpoint + "/json/version", timeout=0.4):
                 break
         except (OSError, TimeoutError):
             time.sleep(0.1)
     else:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            from windows_tray_smoke import own_windows
+            print("Visible test handles", sorted(own_windows(proc.pid)))
         raise TimeoutError("The test WebView2 instance did not start. Check runtime installation and desktop access.")
     browser = pw.chromium.connect_over_cdp(endpoint, timeout=15000)
     context = browser.contexts[0]
