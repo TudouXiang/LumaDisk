@@ -43,6 +43,7 @@ jobs:
       - run: npm install --global @tauri-apps/cli@2.13.1
       - if: runner.os == 'Windows'
         working-directory: desktop
+        shell: bash
         run: tauri build --ci --bundles nsis -- --locked
       - if: runner.os == 'Linux'
         working-directory: desktop
@@ -71,7 +72,7 @@ jobs:
         run: |
           mkdir packages
           APP=target/universal-apple-darwin/release/bundle/macos/LumaDisk.app
-          lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/lumadisk"
+          lipo "$APP/Contents/MacOS/lumadisk" -verify_arch arm64 x86_64
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" packages/LumaDisk-macOS-universal.zip
