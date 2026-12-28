@@ -66,6 +66,8 @@ python scripts/windows_tray_smoke.py target/release/lumadisk.exe
 
 默认检查只会在合成目录上操作。若需要测真实回收站，给 `windows_smoke.py` 额外传入 `--recycle`。这会把一个新生成的副本移入系统回收站并验证保留文件，回收站中会留下该测试副本。另有跨平台原生回收单元测试，因同样的原因默认跳过。
 
+Windows 打包任务另用 [原生窗口检查](../scripts/windows_package_smoke.py) 验证主窗口、独立的 WebView2 渲染窗口、托盘唤回和退出。有些托管环境没有提供 WebView2 调试端口，此时 CI 会明确提示未运行交互测试。发布时还应在支持调试端口的 Windows 桌面上对下载的便携版执行上方全部检查。
+
 ## 打包
 
 CI 使用 [checks.yml](../.github/workflows/checks.yml) 和 [packages.yml](../.github/workflows/packages.yml)。发行流程在 Windows、Ubuntu 与 macOS 上分别构建，检查 CLI 和界面。macOS 同时构建 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 两个目标，验证通用程序架构。打包命令须从 `desktop/` 运行。

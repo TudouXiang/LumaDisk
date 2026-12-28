@@ -85,7 +85,7 @@ jobs:
           # restores the original build for the portable version.
           python scripts/package_smoke.py target/release/lumadisk-cli.exe --nsis "$dir\lumadisk.exe" target/release/lumadisk.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Check the portable CLI, WebView2, read-only AI and native tray
+      - name: Check the portable CLI, WebView2 renderer and native tray
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -98,10 +98,8 @@ jobs:
           Expand-Archive packages/LumaDisk-Windows-x64-portable.zip -DestinationPath verified
           python scripts/package_smoke.py verified/lumadisk-cli.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($test in @('windows_smoke', 'advisor_smoke', 'windows_tray_smoke')) {
-            python "scripts/$test.py" verified/lumadisk.exe
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
+          python scripts/windows_package_smoke.py verified/lumadisk.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Collect Linux package and command line tool
         if: runner.os == 'Linux'
         run: |
