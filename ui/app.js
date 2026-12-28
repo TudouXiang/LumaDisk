@@ -146,7 +146,7 @@ async function loadRows(){
   const n=++rowEpoch,gen=s.snapshot.generation
   const f=s[s.page]
   const copy=s.page==="copies"
-  const answer=await invoke(copy?"groups":"entries",{generation:gen,offset:f.offset,limit:copy?groupLimit:limit,...(copy?{}:{query:query()})})
+  const answer=await invoke(copy?"groups":"entries",{generation:gen,offset:f.offset,limit:copy?groupLimit:limit,...(copy?{oldest:s.copies.policy==="oldest"}:{query:query()})})
   if(n!==rowEpoch||!results.isConnected)return
   if(s.page==="map"){
     results.innerHTML=v.mapRows(s,answer,view,limit)
@@ -335,7 +335,10 @@ async function toggle(id){
   }
 }
 async function suggest(group){
-  const {ids,truncated}=await invoke("suggest",{generation:s.snapshot.generation,policy:s.copies.policy,group})
+  const generation=s.snapshot.generation,policy=s.copies.policy
+  const {ids,keepers,truncated}=await invoke("suggest",{generation,policy,group})
+  if(generation!==s.snapshot?.generation||policy!==s.copies.policy||s.job||s.page!=="copies")return
+  for(const id of keepers)s.selected.delete(id)
   let n=0
   for(const id of ids){
     if(s.selected.size>=20000)break
@@ -395,7 +398,7 @@ async function handle(el) {
       if(!g)return
       const offset=g.members.items.length
       el.disabled=true
-      const page=await invoke("group_members",{generation:s.snapshot.generation,group:id,offset})
+      const page=await invoke("group_members",{generation:s.snapshot.generation,group:id,offset,oldest:s.copies.policy==="oldest"})
       if(!el.isConnected||epoch<1)return
       g.members.items.push(...page.items)
       $("#group-"+id).outerHTML=v.groupRows(s,g)

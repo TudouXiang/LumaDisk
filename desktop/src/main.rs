@@ -2,7 +2,7 @@
 
 mod native;
 mod session;
-use lumadisk_core::{Id, Query, Row, Segment, Space};
+use lumadisk_core::{DuplicateGroup, Id, Index, Query, Row, Segment, Space};
 use native::Drive;
 use serde::Serialize;
 use session::{Page, Reply, Review, Session, Status, explain, page};
@@ -119,12 +119,57 @@ struct GroupPage {
     total: usize,
     groups: Vec<Group>,
 }
+// Groups arrive with linked files first, then newest to oldest. Present the
+// keeper first even when it would otherwise be on a later page.
+fn keeper(index: &Index, g: &DuplicateGroup, oldest: bool) -> Id {
+    let first = g.files[0];
+    if oldest
+        && index
+            .entry(first)
+            .is_some_and(|e| e.lock_reason().is_none())
+    {
+        *g.files.last().unwrap()
+    } else {
+        first
+    }
+}
+
+fn members(
+    index: &Index,
+    g: &DuplicateGroup,
+    oldest: bool,
+    offset: usize,
+    limit: usize,
+) -> Reply<Page> {
+    let keep = keeper(index, g, oldest);
+    if keep == g.files[0] {
+        return page(index, &g.files, offset, limit, true);
+    }
+    let total = g.files.len();
+    let offset = offset.min(total);
+    let ids: Vec<_> = g
+        .files
+        .iter()
+        .rev()
+        .skip(offset)
+        .take(limit)
+        .copied()
+        .collect();
+    let items = index.rows(&ids, true).map_err(explain)?;
+    Ok(Page {
+        total,
+        offset,
+        items,
+    })
+}
+
 #[tauri::command]
 async fn groups(
     state: State<'_, Session>,
     generation: u64,
     offset: usize,
     limit: usize,
+    oldest: bool,
 ) -> Reply<GroupPage> {
     let (snap, dupes) = state.matched(generation)?;
     worker(move || {
@@ -140,7 +185,7 @@ async fn groups(
                 id,
                 size: g.size,
                 extra_bytes: g.extra_bytes(),
-                members: page(&snap.index, &g.files, 0, 8, true)?,
+                members: members(&snap.index, g, oldest, 0, 8)?,
             });
         }
         Ok(GroupPage {
@@ -156,16 +201,17 @@ fn group_members(
     generation: u64,
     group: usize,
     offset: usize,
+    oldest: bool,
 ) -> Reply<Page> {
     let (snap, dupes) = state.matched(generation)?;
     let g = dupes.groups.get(group).ok_or("重复文件组已失效")?;
-    page(&snap.index, &g.files, offset, 64, true)
+    members(&snap.index, g, oldest, offset, 64)
 }
 
 #[derive(Serialize)]
 struct Suggested {
     ids: Vec<Id>,
-    bytes: u64,
+    keepers: Vec<Id>,
     truncated: bool,
 }
 #[tauri::command]
@@ -178,35 +224,35 @@ async fn suggest(
     let (snap, dupes) = state.matched(generation)?;
     worker(move || {
         let mut ids = Vec::new();
-        let mut bytes = 0u64;
+        let mut keepers = Vec::new();
         let mut truncated = false;
         'outer: for (i, g) in dupes.groups.iter().enumerate() {
             if group.is_some_and(|n| i != n) {
                 continue;
             }
             let only = &snap.index;
-            let keep = if policy == "oldest" {
-                g.files.iter().copied().min_by_key(|&id| {
-                    let e = only.entry(id).unwrap();
-                    (e.lock_reason().is_none(), e.modified())
-                })
-            } else {
-                g.files.first().copied()
-            };
+            if g.removable == 0 {
+                continue;
+            }
+            if ids.len() == 20_000 {
+                truncated = true;
+                break;
+            }
+            let keep = keeper(only, g, policy == "oldest");
+            keepers.push(keep);
             for &id in &g.files {
-                if Some(id) != keep && only.entry(id).is_some_and(|e| e.lock_reason().is_none()) {
+                if id != keep && only.entry(id).is_some_and(|e| e.lock_reason().is_none()) {
                     if ids.len() == 20_000 {
                         truncated = true;
                         break 'outer;
                     }
                     ids.push(id);
-                    bytes = bytes.saturating_add(g.size);
                 }
             }
         }
         Ok(Suggested {
             ids,
-            bytes,
+            keepers,
             truncated,
         })
     })

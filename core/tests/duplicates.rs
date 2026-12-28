@@ -88,3 +88,25 @@ fn unique_sizes_are_never_opened() {
     assert_eq!(found.stats.read_bytes, 0);
     assert!(found.groups.is_empty());
 }
+
+#[test]
+fn cached_fingerprints_require_a_live_file_matching_the_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["keeper", "missing", "changed"] {
+        fs::write(dir.path().join(name), b"identical").unwrap();
+    }
+    let index = scan(&[dir.path()], &ScanOptions::default(), &Control::default()).unwrap();
+    let mut cache = DigestCache::default();
+    let opts = DuplicateOptions {
+        minimum: 1,
+        workers: 2,
+    };
+    let first = find_duplicates(&index, &opts, &Control::default(), &mut cache).unwrap();
+    assert_eq!(first.stats.extra_files, 2);
+    fs::remove_file(dir.path().join("missing")).unwrap();
+    fs::write(dir.path().join("changed"), b"different size").unwrap();
+    let next = find_duplicates(&index, &opts, &Control::default(), &mut cache).unwrap();
+    assert_eq!(next.stats.cached, 1);
+    assert_eq!(next.stats.skipped, 2);
+    assert!(next.groups.is_empty());
+}

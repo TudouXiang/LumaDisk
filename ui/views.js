@@ -274,11 +274,7 @@ export function copyFrame(s){
 }
 export function groupRows(s,g) {
   const all=g.members.items
-  const chooseOldest=s.copies.policy==="oldest"
-  let keeper=all[0]
-  if(chooseOldest && !keeper.locked) keeper=all.reduce((a,b)=>b.modified<a.modified?b:a)
-  const limited=chooseOldest&&all.length<g.members.total&&!keeper.locked
-  const rows=all.map(r=>fileLine(s,r,"dupe",!limited&&keeper.id===r.id)).join("")
+  const rows=all.map((r,i)=>fileLine(s,r,"dupe",i===0)).join("")
   const more=g.members.total-all.length
   return `<section class="group" id="group-${g.id}">
       <div class="group-title">${icon("copy",16)}<strong>${number(g.members.total)} 份 · 每份 ${bytes(g.size)}</strong>

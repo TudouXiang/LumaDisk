@@ -60,6 +60,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 4, 8])
     parser.add_argument("--compare", action="store_true", help="Also benchmark per-file metadata on Windows")
     args = parser.parse_args()
+    if not args.cli.is_file():
+        parser.error(f"CLI binary not found at {args.cli}. Build lumadisk-core in release mode first.")
     if min(args.files, args.fanout, args.runs, *args.workers) < 1:
         parser.error("Counts must be positive")
     with tempfile.TemporaryDirectory(prefix="lumadisk-bench-") as tmp:

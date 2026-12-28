@@ -32,12 +32,13 @@ impl Default for DuplicateOptions {
 pub struct DuplicateGroup {
     pub size: u64,
     pub files: Vec<Id>,
+    /// Non-linked files that can be removed while retaining at least one copy.
+    pub removable: u64,
 }
 
 impl DuplicateGroup {
     pub fn extra_bytes(&self) -> u64 {
-        self.size
-            .saturating_mul(self.files.len().saturating_sub(1) as u64)
+        self.size.saturating_mul(self.removable)
     }
 }
 
@@ -196,6 +197,14 @@ fn evaluate(
             let hash = if key.file != 0
                 && let Some(hash) = cache.get(&key)
             {
+                // A rescan is optional. Even on a cache hit verify that the
+                // directory entry still refers to the file in this snapshot.
+                index.write_path(id, &mut scratch.path);
+                if platform::checked_file(&scratch.path, key.volume, e).is_err() {
+                    skipped.fetch_add(1, Relaxed);
+                    ctl.advance();
+                    return Ok(None);
+                }
                 hits.fetch_add(1, Relaxed);
                 *hash
             } else {
@@ -336,6 +345,7 @@ pub fn find_duplicates(
             groups.push(DuplicateGroup {
                 size: same[0].size,
                 files,
+                removable,
             });
         }
         groups.par_sort_unstable_by_key(|g| std::cmp::Reverse(g.extra_bytes()));
