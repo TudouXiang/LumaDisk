@@ -1,0 +1,435 @@
+use crate::native::{Drive, Recycler};
+use lumadisk_core::{
+    Activity, CleanupPlan, CleanupReport, Control, DigestCache, DuplicateOptions, DuplicateStats,
+    Duplicates, Error, Id, Index, Progress, Query, Row, ScanOptions, ScanStats, clean_path,
+    find_duplicates, scan,
+};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub type Reply<T> = std::result::Result<T, String>;
+pub fn explain(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Scan,
+    Duplicates,
+    Cleanup,
+}
+struct Job {
+    id: u64,
+    kind: Kind,
+    control: Arc<Control>,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Completion {
+    pub id: u64,
+    pub kind: Kind,
+    pub error: Option<String>,
+    pub cancelled: bool,
+    pub report: Option<CleanupReport>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    pub id: u64,
+    pub kind: Kind,
+    pub progress: Progress,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub generation: u64,
+    pub home: Id,
+    pub roots: Vec<String>,
+    pub size: u64,
+    pub allocated: u64,
+    pub stats: ScanStats,
+    pub duplicates: Option<DuplicateStats>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub job: Option<Live>,
+    pub last: Option<Completion>,
+    pub snapshot: Option<Summary>,
+    pub can_rescan: bool,
+}
+
+#[cfg(test)]
+mod tests;
+
+type CachedQuery = Option<(Query, Arc<[Id]>)>;
+pub struct Snapshot {
+    pub generation: u64,
+    pub index: Index,
+    cache: Mutex<CachedQuery>,
+}
+
+impl Snapshot {
+    pub fn page(&self, query: Query, offset: usize, limit: usize) -> Reply<Page> {
+        let rows = self
+            .cache
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|(q, ids)| (q == &query).then(|| ids.clone()));
+        let direct = query.folder.is_some();
+        let rows = if let Some(rows) = rows {
+            rows
+        } else {
+            let rows: Arc<[Id]> = self.index.query(&query).map_err(explain)?.into();
+            *self.cache.lock().unwrap() = Some((query, rows.clone()));
+            rows
+        };
+        page(&self.index, &rows, offset, limit, !direct)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub total: usize,
+    pub offset: usize,
+    pub items: Vec<Row>,
+}
+
+pub fn page(index: &Index, ids: &[Id], offset: usize, limit: usize, paths: bool) -> Reply<Page> {
+    let offset = offset.min(ids.len());
+    let end = (offset + limit.clamp(1, 256)).min(ids.len());
+    let items = index.rows(&ids[offset..end], paths).map_err(explain)?;
+    Ok(Page {
+        total: ids.len(),
+        offset,
+        items,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    pub token: u64,
+    pub ids: Vec<Id>,
+    pub bytes: u64,
+    pub duplicate_checks: usize,
+}
+
+#[derive(Default)]
+struct Inner {
+    serial: u64,
+    roots: Vec<PathBuf>,
+    drives: Vec<Drive>,
+    last: Option<Completion>,
+    snapshot: Option<Arc<Snapshot>>,
+    dupes: Option<Arc<Duplicates>>,
+    review: Option<(u64, CleanupPlan)>,
+    job: Option<Job>,
+    workers: usize,
+}
+
+impl Inner {
+    fn idle(&self) -> Reply<()> {
+        if self.job.is_some() {
+            Err("已有任务在进行，请等待或停止当前任务".into())
+        } else {
+            Ok(())
+        }
+    }
+    fn next(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+    fn snapshot(&self, generation: u64) -> Reply<Arc<Snapshot>> {
+        self.snapshot
+            .as_ref()
+            .filter(|s| s.generation == generation)
+            .cloned()
+            .ok_or_else(|| "扫描结果已更新，请重新选择".into())
+    }
+    fn begin(&mut self, kind: Kind) -> Reply<(u64, Arc<Control>)> {
+        self.idle()?;
+        let id = self.next();
+        let control = Arc::<Control>::default();
+        control.stage(
+            match kind {
+                Kind::Scan => Activity::Walking,
+                Kind::Duplicates => Activity::Grouping,
+                Kind::Cleanup => Activity::Checking,
+            },
+            0,
+        );
+        self.review = None;
+        self.job = Some(Job {
+            id,
+            kind,
+            control: control.clone(),
+        });
+        Ok((id, control))
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<Inner>,
+    digests: Mutex<DigestCache>,
+}
+
+#[derive(Clone, Default)]
+pub struct Session(Arc<Shared>);
+
+enum Output {
+    Scanned(Index, usize),
+    Matched(Duplicates),
+    Cleaned(CleanupReport),
+}
+impl Session {
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.0.state.lock().unwrap()
+    }
+    pub fn set_drives(&self, drives: Vec<Drive>) {
+        self.inner().drives = drives;
+    }
+    pub fn snapshot(&self, generation: u64) -> Reply<Arc<Snapshot>> {
+        self.inner().snapshot(generation)
+    }
+    pub fn matched(&self, generation: u64) -> Reply<(Arc<Snapshot>, Arc<Duplicates>)> {
+        let state = self.inner();
+        let snapshot = state.snapshot(generation)?;
+        Ok((snapshot, state.dupes.clone().ok_or("请先查找重复文件")?))
+    }
+    pub fn status(&self) -> Status {
+        let state = self.inner();
+        let snapshot = state.snapshot.as_ref().map(|s| {
+            let home = s.index.home();
+            let root = s.index.entry(home).unwrap();
+            Summary {
+                generation: s.generation,
+                home,
+                roots: s.index.roots().map(clean_path).collect(),
+                size: root.size,
+                allocated: root.allocated,
+                stats: s.index.stats.clone(),
+                duplicates: state.dupes.as_ref().map(|d| d.stats.clone()),
+            }
+        });
+        let job = state.job.as_ref().map(|j| Live {
+            id: j.id,
+            kind: j.kind,
+            progress: j.control.progress(),
+        });
+        Status {
+            job,
+            last: state.last.clone(),
+            snapshot,
+            can_rescan: !state.roots.is_empty(),
+        }
+    }
+
+    fn launch(
+        &self,
+        id: u64,
+        job: impl FnOnce() -> lumadisk_core::Result<Output> + Send + 'static,
+    ) -> Reply<u64> {
+        let session = self.clone();
+        let result = std::thread::Builder::new()
+            .name(format!("lumadisk-{id}"))
+            .spawn(move || {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                    .unwrap_or_else(|_| Err(Error::Invalid("后台任务意外终止，请重新扫描".into())));
+                let mut state = session.inner();
+                let Some(active) = state.job.take() else {
+                    return;
+                };
+                let mut last = Completion {
+                    id,
+                    kind: active.kind,
+                    cancelled: false,
+                    error: None,
+                    report: None,
+                };
+                match outcome {
+                    Ok(Output::Scanned(index, workers)) => {
+                        state.roots = index.roots().map(PathBuf::from).collect();
+                        state.snapshot = Some(Arc::new(Snapshot {
+                            generation: id,
+                            index,
+                            cache: Mutex::new(None),
+                        }));
+                        state.dupes = None;
+                        state.workers = workers;
+                    }
+                    Ok(Output::Matched(dupes)) => state.dupes = Some(Arc::new(dupes)),
+                    Ok(Output::Cleaned(report)) => {
+                        if report.moved != 0 {
+                            state.snapshot = None;
+                            state.dupes = None;
+                        }
+                        last.report = Some(report);
+                    }
+                    Err(Error::Cancelled) => last.cancelled = true,
+                    Err(e) => last.error = Some(explain(e)),
+                }
+                state.last = Some(last);
+            });
+        if let Err(e) = result {
+            self.inner().job = None;
+            return Err(explain(e));
+        }
+        Ok(id)
+    }
+
+    pub fn scan_drives(&self, keys: &[String], workers: usize) -> Reply<u64> {
+        let paths = {
+            let state = self.inner();
+            keys.iter()
+                .map(|key| {
+                    state
+                        .drives
+                        .iter()
+                        .find(|d| d.key == *key)
+                        .map(|d| d.path.clone())
+                        .ok_or_else(|| "磁盘已变化，请刷新磁盘列表".to_string())
+                })
+                .collect::<Reply<Vec<_>>>()?
+        };
+        self.start_scan(paths, workers)
+    }
+    pub fn rescan(&self, workers: usize) -> Reply<u64> {
+        let roots = self.inner().roots.clone();
+        self.start_scan(roots, workers)
+    }
+    pub fn start_scan(&self, paths: Vec<PathBuf>, workers: usize) -> Reply<u64> {
+        if paths.is_empty() {
+            return Err("请选择至少一个位置".into());
+        }
+        let mut state = self.inner();
+        let (id, ctl) = state.begin(Kind::Scan)?;
+        let slow = paths.iter().any(|p| {
+            state
+                .drives
+                .iter()
+                .any(|d| p.starts_with(&d.path) && d.kind == "HDD")
+        });
+        let workers = if slow && workers == 0 {
+            2
+        } else {
+            workers.min(16)
+        };
+        drop(state);
+        self.launch(id, move || {
+            let index = scan(
+                &paths,
+                &ScanOptions {
+                    workers,
+                    portable: false,
+                },
+                &ctl,
+            )?;
+            Ok(Output::Scanned(index, workers))
+        })
+    }
+
+    pub fn start_duplicates(&self, generation: u64, minimum: u64) -> Reply<u64> {
+        let mut state = self.inner();
+        let snapshot = state.snapshot(generation)?;
+        let (id, ctl) = state.begin(Kind::Duplicates)?;
+        let workers = state.workers.min(6);
+        drop(state);
+        let shared = self.0.clone();
+        self.launch(id, move || {
+            let mut cache = shared.digests.lock().unwrap_or_else(|err| err.into_inner());
+            find_duplicates(
+                &snapshot.index,
+                &DuplicateOptions { minimum, workers },
+                &ctl,
+                &mut cache,
+            )
+            .map(Output::Matched)
+        })
+    }
+
+    pub fn review(&self, generation: u64, ids: Vec<Id>) -> Reply<Review> {
+        if ids.len() > 20_000 {
+            return Err("一次最多核对 20,000 项，请分批处理".into());
+        }
+        let (snap, dupes, version) = {
+            let state = self.inner();
+            state.idle()?;
+            (
+                state.snapshot(generation)?,
+                state.dupes.clone(),
+                state.serial,
+            )
+        };
+        let plan = CleanupPlan::prepare(&snap.index, dupes.as_deref(), &ids).map_err(explain)?;
+        let mut state = self.inner();
+        if state.serial != version {
+            return Err("选择已更新，请重新核对".into());
+        }
+        let token = state.next();
+        let review = Review {
+            token,
+            ids: plan.ids().to_vec(),
+            bytes: plan.bytes(),
+            duplicate_checks: plan.duplicate_checks(),
+        };
+        state.review = Some((token, plan));
+        Ok(review)
+    }
+    pub fn start_cleanup(&self, generation: u64, token: u64) -> Reply<u64> {
+        let mut state = self.inner();
+        state.idle()?;
+        let snapshot = state.snapshot(generation)?;
+        if state.review.as_ref().is_none_or(|(t, _)| *t != token) {
+            return Err("清理确认已失效，请重新核对".into());
+        }
+        let (_, plan) = state.review.take().unwrap();
+        let (id, ctl) = state.begin(Kind::Cleanup)?;
+        drop(state);
+        self.launch(id, move || {
+            let recycler = Recycler::new().map_err(Error::Invalid)?;
+            plan.execute(&snapshot.index, &ctl, |p| recycler.recycle(p))
+                .map(Output::Cleaned)
+        })
+    }
+    pub fn control(&self, id: u64, op: &str) -> Reply<()> {
+        let state = self.inner();
+        let job = state
+            .job
+            .as_ref()
+            .filter(|j| j.id == id)
+            .ok_or("任务已结束")?;
+        match op {
+            "pause" if job.kind != Kind::Cleanup => job.control.pause(true),
+            "resume" => job.control.pause(false),
+            "cancel" => job.control.cancel(),
+            _ => return Err("不支持的操作".into()),
+        }
+        Ok(())
+    }
+    pub fn close(&self) {
+        if let Some(job) = self.inner().job.as_ref() {
+            job.control.cancel();
+        }
+    }
+    pub fn clear(&self) -> Reply<()> {
+        let mut state = self.inner();
+        state.idle()?;
+        *state = Inner {
+            serial: state.serial,
+            drives: std::mem::take(&mut state.drives),
+            ..Default::default()
+        };
+        self.0
+            .digests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        Ok(())
+    }
+}

@@ -1,7 +1,307 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod native;
+mod session;
+use lumadisk_core::{Id, Query, Row, Segment, Space};
+use native::Drive;
+use serde::Serialize;
+use session::{Page, Reply, Review, Session, Status, explain, page};
+use std::io::Read;
+use std::path::PathBuf;
+use tauri::{Manager, State};
+
+async fn worker<T: Send + 'static>(work: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(explain)?
+}
+
+#[tauri::command]
+async fn drives(state: State<'_, Session>) -> Reply<Vec<Drive>> {
+    let drives = worker(native::list_drives).await?;
+    state.set_drives(drives.clone());
+    Ok(drives)
+}
+#[tauri::command]
+fn status(state: State<'_, Session>) -> Status {
+    state.status()
+}
+#[tauri::command]
+fn scan_drives(state: State<'_, Session>, keys: Vec<String>, workers: usize) -> Reply<u64> {
+    state.scan_drives(&keys, workers)
+}
+#[tauri::command]
+fn rescan(state: State<'_, Session>, workers: usize) -> Reply<u64> {
+    state.rescan(workers)
+}
+#[tauri::command]
+async fn pick_folders(state: State<'_, Session>, workers: usize) -> Reply<Option<u64>> {
+    let Some(items) = rfd::AsyncFileDialog::new()
+        .set_title("选择一个或多个文件夹")
+        .pick_folders()
+        .await
+    else {
+        return Ok(None);
+    };
+    state
+        .start_scan(
+            items.into_iter().map(|h| h.path().to_path_buf()).collect(),
+            workers,
+        )
+        .map(Some)
+}
+#[tauri::command]
+fn duplicates(state: State<'_, Session>, generation: u64, minimum: u64) -> Reply<u64> {
+    state.start_duplicates(generation, minimum)
+}
+#[tauri::command]
+fn control(state: State<'_, Session>, id: u64, op: String) -> Reply<()> {
+    state.control(id, &op)
+}
+#[tauri::command]
+fn clear_index(state: State<'_, Session>) -> Reply<()> {
+    state.clear()
+}
+
+#[derive(Serialize)]
+struct Folder {
+    chart: Segment,
+    crumbs: Vec<Row>,
+    folder: Row,
+}
+
+#[tauri::command]
+async fn folder(state: State<'_, Session>, generation: u64, id: Id, space: Space) -> Reply<Folder> {
+    let snap = state.snapshot(generation)?;
+    worker(move || {
+        let idx = &snap.index;
+        Ok(Folder {
+            chart: idx.chart(id, space).map_err(explain)?,
+            crumbs: idx.rows(&idx.lineage(id), false).map_err(explain)?,
+            folder: idx.row(id, true).map_err(explain)?,
+        })
+    })
+    .await
+}
+#[tauri::command]
+async fn entries(
+    state: State<'_, Session>,
+    generation: u64,
+    query: Query,
+    offset: usize,
+    limit: usize,
+) -> Reply<Page> {
+    let snap = state.snapshot(generation)?;
+    worker(move || snap.page(query, offset, limit)).await
+}
+#[tauri::command]
+fn details(state: State<'_, Session>, generation: u64, ids: Vec<Id>) -> Reply<Vec<Row>> {
+    if ids.len() > 256 {
+        return Err("请分页读取".into());
+    }
+    state
+        .snapshot(generation)?
+        .index
+        .rows(&ids, true)
+        .map_err(explain)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Group {
+    id: usize,
+    size: u64,
+    extra_bytes: u64,
+    members: Page,
+}
+#[derive(Serialize)]
+struct GroupPage {
+    total: usize,
+    groups: Vec<Group>,
+}
+#[tauri::command]
+async fn groups(
+    state: State<'_, Session>,
+    generation: u64,
+    offset: usize,
+    limit: usize,
+) -> Reply<GroupPage> {
+    let (snap, dupes) = state.matched(generation)?;
+    worker(move || {
+        let mut groups = Vec::new();
+        for (id, g) in dupes
+            .groups
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(limit.clamp(1, 32))
+        {
+            groups.push(Group {
+                id,
+                size: g.size,
+                extra_bytes: g.extra_bytes(),
+                members: page(&snap.index, &g.files, 0, 8, true)?,
+            });
+        }
+        Ok(GroupPage {
+            total: dupes.groups.len(),
+            groups,
+        })
+    })
+    .await
+}
+#[tauri::command]
+fn group_members(
+    state: State<'_, Session>,
+    generation: u64,
+    group: usize,
+    offset: usize,
+) -> Reply<Page> {
+    let (snap, dupes) = state.matched(generation)?;
+    let g = dupes.groups.get(group).ok_or("重复文件组已失效")?;
+    page(&snap.index, &g.files, offset, 64, true)
+}
+
+#[derive(Serialize)]
+struct Suggested {
+    ids: Vec<Id>,
+    bytes: u64,
+    truncated: bool,
+}
+#[tauri::command]
+async fn suggest(
+    state: State<'_, Session>,
+    generation: u64,
+    policy: String,
+    group: Option<usize>,
+) -> Reply<Suggested> {
+    let (snap, dupes) = state.matched(generation)?;
+    worker(move || {
+        let mut ids = Vec::new();
+        let mut bytes = 0u64;
+        let mut truncated = false;
+        'outer: for (i, g) in dupes.groups.iter().enumerate() {
+            if group.is_some_and(|n| i != n) {
+                continue;
+            }
+            let only = &snap.index;
+            let keep = if policy == "oldest" {
+                g.files.iter().copied().min_by_key(|&id| {
+                    let e = only.entry(id).unwrap();
+                    (e.lock_reason().is_none(), e.modified())
+                })
+            } else {
+                g.files.first().copied()
+            };
+            for &id in &g.files {
+                if Some(id) != keep && only.entry(id).is_some_and(|e| e.lock_reason().is_none()) {
+                    if ids.len() == 20_000 {
+                        truncated = true;
+                        break 'outer;
+                    }
+                    ids.push(id);
+                    bytes = bytes.saturating_add(g.size);
+                }
+            }
+        }
+        Ok(Suggested {
+            ids,
+            bytes,
+            truncated,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn review(state: State<'_, Session>, generation: u64, ids: Vec<Id>) -> Reply<Review> {
+    let session = state.inner().clone();
+    worker(move || session.review(generation, ids)).await
+}
+#[tauri::command]
+fn recycle(state: State<'_, Session>, generation: u64, token: u64) -> Reply<u64> {
+    state.start_cleanup(generation, token)
+}
+#[tauri::command]
+async fn reveal(state: State<'_, Session>, generation: u64, id: Id) -> Reply<()> {
+    let snap = state.snapshot(generation)?;
+    worker(move || {
+        let path = snap.index.path(id).ok_or("无法定位此项目")?;
+        native::reveal(&path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preview(
+    state: State<'_, Session>,
+    generation: u64,
+    id: Id,
+) -> Reply<tauri::ipc::Response> {
+    let snap = state.snapshot(generation)?;
+    let data = worker(move || {
+        let entry = snap.index.get(id).map_err(explain)?;
+        let name = std::path::Path::new(snap.index.name(id));
+        let ext = name
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let max = match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif" => 12 * 1024 * 1024,
+            "mp4" | "webm" | "mp3" | "wav" | "ogg" | "m4a" => 32 * 1024 * 1024,
+            "txt" | "log" | "md" | "csv" | "json" | "rs" | "toml" | "yaml" | "yml" | "ts"
+            | "js" | "py" | "css" => 64 * 1024,
+            _ => return Err("此文件类型仅显示属性".into()),
+        };
+        if max > 64 * 1024 && entry.size > max {
+            return Err("文件较大，请在文件管理器中预览".into());
+        }
+        let f = snap.index.open_for_preview(id).map_err(explain)?;
+        let mut data = Vec::with_capacity(entry.size.min(max) as usize);
+        f.take(max).read_to_end(&mut data).map_err(explain)?;
+        Ok(data)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
 fn main() {
+    let session = Session::default();
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--scan")) {
+        let paths: Vec<PathBuf> = args.map(PathBuf::from).collect();
+        if !paths.is_empty() {
+            let _ = session.start_scan(paths, 0);
+        }
+    }
     tauri::Builder::default()
+        .manage(session)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                window.state::<Session>().close();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            drives,
+            status,
+            scan_drives,
+            pick_folders,
+            rescan,
+            duplicates,
+            control,
+            clear_index,
+            folder,
+            entries,
+            details,
+            groups,
+            group_members,
+            suggest,
+            review,
+            recycle,
+            reveal,
+            preview
+        ])
         .run(tauri::generate_context!())
         .expect("could not start LumaDisk");
 }
