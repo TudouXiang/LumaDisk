@@ -1,0 +1,365 @@
+{
+  "date": "2026-12-28",
+  "engineRevision": "bb5591e7b83352741fb274a06e85e481fd394352",
+  "host": "AMD Ryzen 7 7840H, 16 logical CPUs, 16 GiB RAM, SSD",
+  "toolchain": "Rust 1.101.0, release, opt-level=3, thin LTO",
+  "scanMethod": "One warm-up per mode, then median of 5 scans. Peak RSS is cumulative over a single process.",
+  "windowsNTFS": {
+    "cargoRegistry": [
+      {
+        "mode": "native",
+        "workers": 8,
+        "automatic": false,
+        "files": 28796,
+        "folders": 5508,
+        "bytes": 808819978,
+        "medianMs": 804.452,
+        "samplesMs": [
+          821.381,
+          792.591,
+          810.327,
+          804.452,
+          800.315
+        ],
+        "indexBytes": 2445424,
+        "peakResidentBytes": 11902976,
+        "entriesPerSecond": 42643
+      },
+      {
+        "mode": "native",
+        "workers": 16,
+        "automatic": true,
+        "files": 28796,
+        "folders": 5508,
+        "bytes": 808819978,
+        "medianMs": 622.319,
+        "samplesMs": [
+          622.319,
+          633.033,
+          622.022,
+          638.701,
+          617.084
+        ],
+        "indexBytes": 2445424,
+        "peakResidentBytes": 12759040,
+        "entriesPerSecond": 55123
+      },
+      {
+        "mode": "portable",
+        "workers": 8,
+        "automatic": false,
+        "files": 28796,
+        "folders": 5508,
+        "bytes": 808819978,
+        "medianMs": 2875.962,
+        "samplesMs": [
+          2875.962,
+          3002.576,
+          2846.192,
+          2879.627,
+          2868.776
+        ],
+        "indexBytes": 2445424,
+        "peakResidentBytes": 12840960,
+        "entriesPerSecond": 11928
+      },
+      {
+        "mode": "portable",
+        "workers": 16,
+        "automatic": true,
+        "files": 28796,
+        "folders": 5508,
+        "bytes": 808819978,
+        "medianMs": 2072.823,
+        "samplesMs": [
+          2033.039,
+          2110.856,
+          2042.796,
+          2081.43,
+          2072.823
+        ],
+        "indexBytes": 2445424,
+        "peakResidentBytes": 14397440,
+        "entriesPerSecond": 16549
+      }
+    ],
+    "denseSmallFiles": [
+      {
+        "mode": "native",
+        "workers": 4,
+        "automatic": false,
+        "files": 30000,
+        "folders": 150,
+        "bytes": 240000,
+        "medianMs": 50.879,
+        "samplesMs": [
+          52.159,
+          55.063,
+          50.49,
+          49.183,
+          50.879
+        ],
+        "indexBytes": 2406543,
+        "peakResidentBytes": 11616256,
+        "entriesPerSecond": 592588
+      },
+      {
+        "mode": "native",
+        "workers": 16,
+        "automatic": true,
+        "files": 30000,
+        "folders": 150,
+        "bytes": 240000,
+        "medianMs": 59.246,
+        "samplesMs": [
+          59.246,
+          58.998,
+          59.208,
+          62.716,
+          60.886
+        ],
+        "indexBytes": 2406543,
+        "peakResidentBytes": 11915264,
+        "entriesPerSecond": 508891
+      },
+      {
+        "mode": "portable",
+        "workers": 4,
+        "automatic": false,
+        "files": 30000,
+        "folders": 150,
+        "bytes": 240000,
+        "medianMs": 2063.631,
+        "samplesMs": [
+          2042.705,
+          2054.22,
+          2063.631,
+          2124.43,
+          2109.5
+        ],
+        "indexBytes": 2406543,
+        "peakResidentBytes": 11558912,
+        "entriesPerSecond": 14610
+      },
+      {
+        "mode": "portable",
+        "workers": 16,
+        "automatic": true,
+        "files": 30000,
+        "folders": 150,
+        "bytes": 240000,
+        "medianMs": 1801.852,
+        "samplesMs": [
+          1817.416,
+          1790.402,
+          1758.079,
+          1831.956,
+          1801.852
+        ],
+        "indexBytes": 2406543,
+        "peakResidentBytes": 11833344,
+        "entriesPerSecond": 16733
+      }
+    ],
+    "duplicateFixture": [
+      {
+        "allocatedBytes": 167772480,
+        "duplicates": {
+          "cached": 0,
+          "candidates": 15,
+          "elapsedMs": 300,
+          "extraBytes": 99614720,
+          "extraFiles": 9,
+          "fullyHashed": 15,
+          "groups": 6,
+          "minimum": 1,
+          "readBytes": 168509440,
+          "sampled": 15,
+          "skipped": 0
+        },
+        "entriesPerSecond": 6623,
+        "errors": 0,
+        "files": 76,
+        "folders": 37,
+        "hardLinks": 0,
+        "indexBytes": 8181,
+        "logicalBytes": 63965260064,
+        "pass": 1,
+        "peakResidentBytes": 5861376,
+        "scanMs": 17.06,
+        "skipped": 0,
+        "workers": 16
+      },
+      {
+        "allocatedBytes": 167772480,
+        "duplicates": {
+          "cached": 30,
+          "candidates": 15,
+          "elapsedMs": 7,
+          "extraBytes": 99614720,
+          "extraFiles": 9,
+          "fullyHashed": 0,
+          "groups": 6,
+          "minimum": 1,
+          "readBytes": 0,
+          "sampled": 0,
+          "skipped": 0
+        },
+        "entriesPerSecond": 8270,
+        "errors": 0,
+        "files": 76,
+        "folders": 37,
+        "hardLinks": 0,
+        "indexBytes": 8181,
+        "logicalBytes": 63965260064,
+        "pass": 2,
+        "peakResidentBytes": 6189056,
+        "scanMs": 13.663,
+        "skipped": 0,
+        "workers": 16
+      },
+      {
+        "allocatedBytes": 167772480,
+        "duplicates": {
+          "cached": 30,
+          "candidates": 15,
+          "elapsedMs": 6,
+          "extraBytes": 99614720,
+          "extraFiles": 9,
+          "fullyHashed": 0,
+          "groups": 6,
+          "minimum": 1,
+          "readBytes": 0,
+          "sampled": 0,
+          "skipped": 0
+        },
+        "entriesPerSecond": 7820,
+        "errors": 0,
+        "files": 76,
+        "folders": 37,
+        "hardLinks": 0,
+        "indexBytes": 8181,
+        "logicalBytes": 63965260064,
+        "pass": 3,
+        "peakResidentBytes": 6307840,
+        "scanMs": 14.449,
+        "skipped": 0,
+        "workers": 16
+      },
+      {
+        "allocatedBytes": 167772480,
+        "duplicates": {
+          "cached": 30,
+          "candidates": 15,
+          "elapsedMs": 6,
+          "extraBytes": 99614720,
+          "extraFiles": 9,
+          "fullyHashed": 0,
+          "groups": 6,
+          "minimum": 1,
+          "readBytes": 0,
+          "sampled": 0,
+          "skipped": 0
+        },
+        "entriesPerSecond": 8719,
+        "errors": 0,
+        "files": 76,
+        "folders": 37,
+        "hardLinks": 0,
+        "indexBytes": 8181,
+        "logicalBytes": 63965260064,
+        "pass": 4,
+        "peakResidentBytes": 6340608,
+        "scanMs": 12.96,
+        "skipped": 0,
+        "workers": 16
+      }
+    ],
+    "inMemoryQueries": [
+      {
+        "fullSortMs": [
+          450.195,
+          487.18,
+          505.905,
+          534.284,
+          495.904
+        ],
+        "limit": 512,
+        "prefixMs": [
+          29.288,
+          40.279,
+          35.349,
+          42.065,
+          37.402
+        ],
+        "query": "all",
+        "total": 1000000,
+        "fullSortMedianMs": 495.904,
+        "prefixMedianMs": 37.402
+      },
+      {
+        "fullSortMs": [
+          171.4,
+          157.218,
+          144.446,
+          134.164,
+          137.23
+        ],
+        "limit": 512,
+        "prefixMs": [
+          49.519,
+          41.002,
+          45.89,
+          34.798,
+          36.941
+        ],
+        "query": "Chinese",
+        "total": 250000,
+        "fullSortMedianMs": 144.446,
+        "prefixMedianMs": 41.002
+      }
+    ]
+  },
+  "ubuntu2404WSLext4": {
+    "emptyFiles": [
+      {
+        "mode": "native",
+        "workers": 1,
+        "automatic": false,
+        "files": 1000000,
+        "folders": 5000,
+        "bytes": 0,
+        "medianMs": 3463.846,
+        "samplesMs": [
+          10133.82,
+          3724.485,
+          3463.846,
+          3439.014,
+          3366.586
+        ],
+        "indexBytes": 75330147,
+        "peakResidentBytes": 114561024,
+        "entriesPerSecond": 290140
+      },
+      {
+        "mode": "native",
+        "workers": 8,
+        "automatic": true,
+        "files": 1000000,
+        "folders": 5000,
+        "bytes": 0,
+        "medianMs": 558.138,
+        "samplesMs": [
+          516.04,
+          610.919,
+          558.138,
+          700.685,
+          480.523
+        ],
+        "indexBytes": 75330147,
+        "peakResidentBytes": 114561024,
+        "entriesPerSecond": 1800631
+      }
+    ]
+  }
+}
