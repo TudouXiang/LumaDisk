@@ -21,7 +21,7 @@ jobs:
             platform: Windows-x64
           - os: ubuntu-24.04
             platform: Linux-x64
-          - os: macos-15
+          - os: macos-latest
             platform: macOS-universal
     timeout-minutes: 60
     steps:
