@@ -18,7 +18,7 @@ pub type Result<T> = std::result::Result<T, String>;
 /// Never accept an embedded credential, query token, redirect or a remote
 /// plaintext transport. A base URL and a full completions URL are supported.
 pub fn endpoint(value: &str) -> Result<Url> {
-    let value = value.trim();
+    let value = value.trim_matches(' ');
     if value.len() > 1024
         || value.contains(['\\', '?', '#', '@'])
         || value.chars().any(char::is_whitespace)
