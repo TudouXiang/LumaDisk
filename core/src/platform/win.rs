@@ -142,14 +142,14 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
 /// FileIdBothDirectoryInfo returns identity, sizes and times in one kernel call.
 pub(crate) struct Reader {
     buffer: Box<[u64]>,
-    name: OsString,
+    ascii: [u8; 256],
 }
 
 impl Default for Reader {
     fn default() -> Self {
         Self {
             buffer: vec![0u64; 8192].into_boxed_slice(),
-            name: OsString::new(),
+            ascii: [0; 256],
         }
     }
 }
@@ -281,9 +281,14 @@ impl Reader {
                             batch.clear();
                             return portable(path, volume, batch, ctl);
                         }
-                        self.name.clear();
-                        self.name.push(OsString::from_wide(wide));
-                        batch.add(&self.name, e)?;
+                        if wide.len() <= self.ascii.len() && wide.iter().all(|&c| c < 128) {
+                            let bytes = &mut self.ascii[..wide.len()];
+                            bytes.iter_mut().zip(wide).for_each(|(b, c)| *b = *c as u8);
+                            let name = std::str::from_utf8(bytes).expect("checked ASCII");
+                            batch.add(OsStr::new(name), e)?;
+                        } else {
+                            batch.add(&OsString::from_wide(wide), e)?;
+                        }
                     }
                 }
                 if next == 0 {

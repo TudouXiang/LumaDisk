@@ -187,6 +187,7 @@ fn evaluate(
     let skipped = AtomicU64::new(0);
     let mut result: Vec<_> = ids
         .par_iter()
+        .with_min_len((ids.len() / (rayon::current_num_threads() * 4)).max(1))
         .panic_fuse()
         .map_init(Scratch::new, |scratch, &id| {
             ctl.check()?;

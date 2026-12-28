@@ -60,13 +60,13 @@ pub fn scan<P: AsRef<Path>>(paths: &[P], options: &ScanOptions, ctl: &Control) -
         std::thread::available_parallelism()
             .map(usize::from)
             .unwrap_or(4)
-            .clamp(2, 8)
+            .clamp(2, if cfg!(windows) { 16 } else { 8 })
     } else {
         options.workers.clamp(1, 32)
     };
     index.stats.workers = workers;
     ctl.stage(Activity::Walking, 0);
-    enumerate(&mut index, workers, options.portable, ctl)?;
+    enumerate(&mut index, workers, options, ctl)?;
     ctl.check()?;
     ctl.stage(Activity::Indexing, 0);
     aggregate(&mut index, ctl)?;
@@ -100,7 +100,8 @@ struct Work {
     scratch: Scratch,
 }
 
-fn enumerate(idx: &mut Index, n: usize, portable: bool, ctl: &Control) -> Result<()> {
+fn enumerate(idx: &mut Index, n: usize, options: &ScanOptions, ctl: &Control) -> Result<()> {
+    let portable = options.portable;
     // Only the coordinator mutates the index. The work stack holds small IDs
     // and at most 2*N full paths and directory buffers are in flight.
     let depth = n * 2;
@@ -145,12 +146,24 @@ fn enumerate(idx: &mut Index, n: usize, portable: bool, ctl: &Control) -> Result
         let mut totals: FxHashMap<Id, u64> = FxHashMap::default();
         let mut observed = 0u64;
         let mut active = 0;
+        let mut completed = 0u64;
         let mut last = Instant::now();
         let home = idx.home();
         let lost = || Error::Invalid("扫描工作线程意外终止".into());
         while active > 0 || !pending.is_empty() {
             ctl.check()?;
-            while active < depth {
+            // A long queue helps with many tiny directories. Dense directories
+            // already fill each native read, so limit scratch space and contention.
+            let window = if cfg!(windows)
+                && options.workers == 0
+                && completed >= 8
+                && idx.stats.files / completed >= 96
+            {
+                4.min(depth)
+            } else {
+                depth
+            };
+            while active < window {
                 let Some(task) = pending.pop() else {
                     break;
                 };
@@ -178,6 +191,7 @@ fn enumerate(idx: &mut Index, n: usize, portable: bool, ctl: &Control) -> Result
                 }
             })?;
             active -= 1;
+            completed += 1;
             let Work {
                 task,
                 volume,

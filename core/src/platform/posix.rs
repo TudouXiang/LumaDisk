@@ -4,7 +4,7 @@ use std::fs::{Metadata, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 #[derive(Default)]
-pub(crate) struct Reader;
+pub(crate) struct Reader {}
 
 impl Reader {
     pub fn list(

@@ -142,11 +142,17 @@ fn excluded_tree_marks_ancestors_partial() {
 
 #[cfg(unix)]
 #[test]
-fn ignores_symbolic_links_and_retains_non_unicode_names() {
+fn ignores_symbolic_links_and_preserves_native_names() {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    // APFS requires valid UTF-8. Linux also exercises an undecodable filename.
+    let bytes: &[u8] = if cfg!(target_os = "macos") {
+        "作品-🪐".as_bytes()
+    } else {
+        b"bad\xff"
+    };
+    let file = dir.path().join(std::ffi::OsStr::from_bytes(bytes));
     fs::write(&file, b"1234").unwrap();
     symlink(dir.path(), dir.path().join("loop")).unwrap();
     let idx = tree(dir.path());

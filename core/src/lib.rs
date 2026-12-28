@@ -2,6 +2,7 @@
 //!
 //! No GUI or scheduler is required by the caller. Each operation is synchronous
 //! and cooperative so a host can run it on its own worker thread.
+mod cleanup;
 mod control;
 mod duplicates;
 mod index;
@@ -9,6 +10,7 @@ mod platform;
 mod query;
 mod scan;
 
+pub use cleanup::{CleanupPlan, CleanupReport};
 pub use control::{Activity, Control, Progress};
 pub use duplicates::{
     DigestCache, DuplicateGroup, DuplicateOptions, DuplicateStats, Duplicates, find_duplicates,
