@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 blake3 = "1.8"
 crossbeam-channel = "0.5"
+memchr = "2"
 rayon = "1.11"
 rustc-hash = "2"
 serde.workspace = true

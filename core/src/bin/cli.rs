@@ -1,4 +1,6 @@
-use lumadisk_core::{Control, DigestCache, DuplicateOptions, ScanOptions, find_duplicates, scan};
+use lumadisk_core::{
+    Control, DigestCache, DuplicateOptions, Query, ScanOptions, find_duplicates, scan,
+};
 use serde_json::json;
 use std::env;
 use std::path::PathBuf;
@@ -65,8 +67,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "hardLinks":s.hard_links,"indexBytes":s.index_bytes,"logicalBytes":root.size,
             "allocatedBytes":root.allocated,"entriesPerSecond":((s.files+s.folders) as f64*1000./elapsed.max(0.0001)) as u64});
         if top != 0 {
-            let mut ids: Vec<_> = root.children().collect();
-            ids.sort_unstable_by_key(|&id| std::cmp::Reverse(idx.entry(id).unwrap().size));
+            let query = Query {
+                folder: Some(idx.home()),
+                ..Default::default()
+            };
+            let (ids, _) = idx.query_prefix(&query, top)?;
             value["largest"]=json!(ids.into_iter().take(top).map(|id|json!({"name":idx.name(id).to_string_lossy(),"size":idx.entry(id).unwrap().size})).collect::<Vec<_>>());
         }
         if duplicates {

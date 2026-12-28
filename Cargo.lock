@@ -2191,6 +2191,7 @@ dependencies = [
  "blake3",
  "crossbeam-channel",
  "libc",
+ "memchr",
  "rayon",
  "rustc-hash",
  "serde",

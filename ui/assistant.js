@@ -1,4 +1,4 @@
-import {button,escape as esc,icon,iconButton as ib,select} from "./common.js"
+import {button,bytes,number,escape as esc,icon,iconButton as ib,select} from "./common.js"
 import {show,closeDialog,isOpen} from "./dialogs.js"
 
 const $=selector=>document.querySelector(selector)
@@ -7,8 +7,55 @@ const invoke=(cmd,args)=>window.__TAURI__.core.invoke(cmd,args)
 const presets=[
   ["解释这些文件","这些文件和目录通常有什么用途？可能由哪些程序生成？请说明判断依据和应当核实的地方。"],
   ["清理建议","我想安全地腾出磁盘空间。请按收益和风险列出最值得先核实的项目，说明哪些应当保留。"],
-  ["评估风险","哪些项目可能是系统、软件或个人资料的重要组成部分？请帮我判断保留风险和核对方法。"]
+  ["评估风险","哪些项目可能是系统、软件或个人资料的重要组成部分？请说明移走它们的风险和核对方法。"]
 ]
+function suggestions(){
+  if(mode==="none")return [
+    ["查找大文件","怎样安全地找出长期不用的大文件和目录？"],
+    ["整理建议","我想整理磁盘，请按风险高低列出建议和开始前的准备。"],
+    ["识别副本","两份内容相同的文件，怎样判断哪份更适合保留？"]
+  ]
+  if(mode==="summary")return [
+    ["分析占用","根据扫描统计，有哪些值得关注的现象？请区分已知数据和推测。"],
+    ["清理建议","结合这次扫描汇总，建议我下一步重点查看哪些类型的文件，如何安全核实？"],
+    ["读懂统计","请解释逻辑大小、分配空间、扫描跳过项和预估可释放空间之间的关系。"]
+  ]
+  if(mode==="items"&&group!=null)return [
+    ["保留哪份","这组内容相同的文件中，哪些更适合保留？如果缺少重要信息，请说明核对方法。"],
+    ...presets.slice(1)
+  ]
+  return presets
+}
+
+function updateWelcome(){
+  const welcome=$(".ai-welcome")
+  if(!welcome)return
+  const title=welcome.querySelector("h3"), note=welcome.querySelector("p")
+  title.textContent="想了解哪些文件？"
+  note.textContent="我能解释常见用途、梳理占用和风险。所有操作都由你决定。"
+  if(preview){
+    const data=JSON.parse(preview)
+    const summary=data["扫描汇总"], items=data["项目"]
+    if(items?.length){
+      const first=items[0], groupSize=data["内容比对"]?.["该组共计"]
+      title.textContent=first["名称"]?(items.length===1?first["名称"]:`${first["名称"]} 等 ${items.length} 项`):`已隐藏名称 · ${items.length} 项`
+      if(groupSize){
+        note.textContent=`共 ${number(groupSize)} 份相同内容 · 每份 ${bytes(first["逻辑字节"])} · 可帮助你核对保留策略`
+      }else if(items.length===1){
+        const days=first["扫描时距上次修改天数"]
+        note.textContent=[first["类型"],bytes(first["逻辑字节"]),days!=null?(days?`${number(days)} 天前修改`:"最近一天内修改"):"",first["保护原因"]].filter(Boolean).join(" · ")
+      }else{
+        const folders=items.filter(r=>r["类型"]==="目录").length
+        note.textContent=`${items.length-folders} 个文件 · ${folders} 个目录 · 可帮助你分析用途和风险`
+      }
+    }else if(summary){
+      title.textContent="从这次扫描开始"
+      note.textContent=`${number(summary["文件数"])} 个文件 · ${number(summary["目录数"])} 个目录 · 共 ${bytes(summary["逻辑字节"])}`
+    }
+  }
+  title.title=title.textContent
+  welcome.querySelectorAll(".ai-prompts button").forEach((el,i)=>el.textContent=suggestions()[i][0])
+}
 const blank=()=>({url:"",model:"",hasKey:false,saved:false})
 let group=null,pageIds=[]
 let profile=blank(),configured=false,turns=[],draft="",scope=null,preview="",version=0,requestId=0,busy=0,error="",previous=null
@@ -57,6 +104,7 @@ const inChat=()=>isOpen()&&!!$("#ai-compose")
 function renderPreview(){
   const el=$("#context-preview")
   if(!el)return
+  updateWelcome()
   const linked=includeHistory && turns.length>0
   const previousText=linked?turns.slice(-2).map(({question,answer})=>`上文 · 你\n${question}\n\n上文 · 助手\n${answer}`).join("\n\n")+"\n\n":""
   el.textContent=loading?"正在准备预览…":previousText+(preview||"没有附加扫描数据。")+"\n\n发送时将包含内置只读提示词和当前问题。"
@@ -85,8 +133,8 @@ function conversation(){
   const bottom=()=>{transcript.scrollTop=transcript.scrollHeight}
   if(!turns.length&&!busy){
     transcript.innerHTML=`<div class="ai-welcome"><span class="ai-mark">${icon("spark",26)}</span>
-       <h3>想了解哪些文件？</h3><p>我能解释常见用途、梳理占用和风险。所有操作都由你决定。</p>
-       <div class="ai-prompts">${presets.map(([label],i)=>button("ai-prompt",label,"","",`data-value="${i}"`)).join("")}</div>
+       <h3 class="cut" dir="auto">想了解哪些文件？</h3><p>我能解释常见用途、梳理占用和风险。所有操作都由你决定。</p>
+       <div class="ai-prompts">${suggestions().map(([label],i)=>button("ai-prompt",label,"","",`data-value="${i}"`)).join("")}</div>
        ${configured?"":button("ai-config","设置 API 和模型","settings","primary")}</div>`
   }else{
     transcript.replaceChildren()
@@ -222,6 +270,7 @@ async function send(){
   draft=$("#ai-question").value.trim()
   if(!draft){$("#ai-question").focus();return}
   const id=busy=++requestId
+  $("#ai-preview").open=false
   error=""
   const history=includeHistory?turns.slice(-2):[]
   const request={id,url:profile.url,model:profile.model,question:draft,scope,preview,history}
@@ -256,7 +305,7 @@ export async function action(s,a,value){
     case "ai-config":settings(s,inChat(),!!$(".prefs"));break
     case "ai-new":resetAnswers();await chat();break
     case "ai-prompt":
-      draft=presets[Number(value)][1];$("#ai-question").value=draft;$("#ai-question").focus();break
+      draft=suggestions()[Number(value)][1];$("#ai-question").value=draft;$("#ai-question").focus();break
     case "ai-test":case "ai-save":await configure(a==="ai-test");break
     case "ai-stop":stop();error="已停止等待回答。已发出的请求可能仍由服务商处理。";conversation();break
     case "ai-send":await send();break
@@ -284,7 +333,17 @@ document.addEventListener("change",e=>{
     }
   }
 })
+document.addEventListener("pointerdown",e=>{
+  const preview=$("#ai-preview[open]")
+  if(preview&&!preview.contains(e.target))preview.open=false
+})
 document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&$("#ai-preview[open]")){
+    e.preventDefault()
+    $("#ai-preview").open=false
+    $("#ai-preview summary").focus()
+    return
+  }
   if(e.target.id==="ai-question"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}
 })
 document.addEventListener("input",e=>{if(e.target.id==="ai-question")draft=e.target.value})

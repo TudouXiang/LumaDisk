@@ -66,31 +66,50 @@ pub struct Status {
 #[cfg(test)]
 mod tests;
 
-type CachedQuery = Option<(Query, Arc<[Id]>)>;
+struct CachedQuery {
+    query: Query,
+    rows: Arc<[Id]>,
+    total: usize,
+}
 pub struct Snapshot {
     pub generation: u64,
     pub index: Index,
     pub scanned_at: u64,
-    cache: Mutex<CachedQuery>,
+    cache: Mutex<Option<CachedQuery>>,
 }
 
 impl Snapshot {
     pub fn page(&self, query: Query, offset: usize, limit: usize) -> Reply<Page> {
-        let rows = self
+        let need = offset.saturating_add(limit.clamp(1, 256));
+        let cached = self
             .cache
             .lock()
             .unwrap()
             .as_ref()
-            .and_then(|(q, ids)| (q == &query).then(|| ids.clone()));
+            .filter(|c| c.query == query && c.rows.len() >= need.min(c.total))
+            .map(|c| (c.rows.clone(), c.total));
         let direct = query.folder.is_some();
-        let rows = if let Some(rows) = rows {
-            rows
+        let (rows, total) = if let Some(hit) = cached {
+            hit
         } else {
-            let rows: Arc<[Id]> = self.index.query(&query).map_err(explain)?.into();
-            *self.cache.lock().unwrap() = Some((query, rows.clone()));
-            rows
+            // Cache several pages initially. Grow geometrically only if the
+            // user keeps paging. The UI never needs a million fully sorted IDs.
+            let window = need
+                .max(512)
+                .checked_next_power_of_two()
+                .unwrap_or(usize::MAX);
+            let (ids, total) = self.index.query_prefix(&query, window).map_err(explain)?;
+            let rows: Arc<[Id]> = ids.into();
+            *self.cache.lock().unwrap() = Some(CachedQuery {
+                query,
+                rows: rows.clone(),
+                total,
+            });
+            (rows, total)
         };
-        page(&self.index, &rows, offset, limit, !direct)
+        let mut result = page(&self.index, &rows, offset, limit, !direct)?;
+        result.total = total;
+        Ok(result)
     }
 }
 

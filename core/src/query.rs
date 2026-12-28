@@ -1,6 +1,8 @@
 use crate::{Error, Id, Index, Result, Space};
+use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -79,6 +81,49 @@ pub struct Segment {
     pub children: Vec<Segment>,
 }
 
+// The common no-case search (Chinese file names, digits and separators)
+// neither decodes nor allocates per entry. Reuse one prepared substring
+// searcher for the entire index. Other scripts retain Unicode lowercasing.
+enum NameFilter<'a> {
+    Any,
+    Literal(Box<Finder<'a>>),
+    AsciiFold(&'a [u8]),
+    Unicode(&'a str),
+}
+
+impl<'a> NameFilter<'a> {
+    fn new(lower: &'a str) -> Self {
+        if lower.is_empty() {
+            return Self::Any;
+        }
+        if lower.chars().all(|c| {
+            c.is_ascii()
+                || matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' |
+                    '\u{ac00}'..='\u{d7a3}' | '\u{20000}'..='\u{323af}')
+        }) {
+            if lower.bytes().any(|b| b.is_ascii_alphabetic()) {
+                Self::AsciiFold(lower.as_bytes())
+            } else {
+                Self::Literal(Box::new(Finder::new(lower.as_bytes())))
+            }
+        } else {
+            Self::Unicode(lower)
+        }
+    }
+
+    fn matches(&self, name: &OsStr) -> bool {
+        let raw = name.as_encoded_bytes();
+        match self {
+            Self::Any => true,
+            Self::Literal(finder) => finder.find(raw).is_some(),
+            Self::AsciiFold(needle) => raw
+                .windows(needle.len())
+                .any(|c| c.eq_ignore_ascii_case(needle)),
+            Self::Unicode(needle) => name.to_string_lossy().to_lowercase().contains(needle),
+        }
+    }
+}
+
 impl Index {
     pub fn row(&self, id: Id, with_path: bool) -> Result<Row> {
         let e = self.get(id)?;
@@ -102,6 +147,12 @@ impl Index {
         ids.iter().map(|&id| self.row(id, paths)).collect()
     }
     pub fn query(&self, q: &Query) -> Result<Vec<Id>> {
+        self.query_prefix(q, usize::MAX).map(|(ids, _)| ids)
+    }
+
+    /// Count all matches but only rank the requested leading window. The
+    /// total order (including the ID tie breaker) stays stable between pages.
+    pub fn query_prefix(&self, q: &Query, limit: usize) -> Result<(Vec<Id>, usize)> {
         let scope = if let Some(id) = q.folder {
             let folder = self.get(id)?;
             if !folder.is_dir() {
@@ -112,6 +163,7 @@ impl Index {
             self.roots.len() as Id + 1..self.nodes.len() as Id
         };
         let needle = q.text.trim().to_lowercase();
+        let filter = NameFilter::new(&needle);
         let suffix = q.extension.trim().trim_start_matches('.').to_lowercase();
         let mut out: Vec<_> = scope
             .filter(|&id| {
@@ -141,26 +193,16 @@ impl Index {
                         || std::path::Path::new(self.name(id))
                             .extension()
                             .is_none_or(|s| {
-                                !s.as_encoded_bytes().eq_ignore_ascii_case(suffix.as_bytes())
+                                if suffix.is_ascii() {
+                                    !s.as_encoded_bytes().eq_ignore_ascii_case(suffix.as_bytes())
+                                } else {
+                                    s.to_string_lossy().to_lowercase() != suffix
+                                }
                             }))
                 {
                     return false;
                 }
-                if !needle.is_empty() {
-                    let name = self.name(id);
-                    if needle.is_ascii() {
-                        if !name
-                            .as_encoded_bytes()
-                            .windows(needle.len())
-                            .any(|chunk| chunk.eq_ignore_ascii_case(needle.as_bytes()))
-                        {
-                            return false;
-                        }
-                    } else if !name.to_string_lossy().to_lowercase().contains(&needle) {
-                        return false;
-                    }
-                }
-                true
+                needle.is_empty() || filter.matches(self.name(id))
             })
             .collect();
         let compare = |&a: &Id, &b: &Id| -> Ordering {
@@ -175,8 +217,13 @@ impl Index {
             let by = if q.ascending { by } else { by.reverse() };
             by.then_with(|| a.cmp(&b))
         };
+        let total = out.len();
+        if total > limit {
+            out.select_nth_unstable_by(limit, compare);
+            out.truncate(limit);
+        }
         out.sort_unstable_by(compare);
-        Ok(out)
+        Ok((out, total))
     }
 
     /// Only the very largest visible sectors need geometry. This avoids
@@ -236,3 +283,6 @@ impl Index {
         ids
     }
 }
+
+#[cfg(test)]
+mod tests;

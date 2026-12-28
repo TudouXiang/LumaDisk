@@ -139,3 +139,34 @@ fn native_completion_notifies_outside_the_lock_even_after_a_fast_scan() {
     app.on_finish(id, move || late.send(()).unwrap());
     result.try_recv().unwrap();
 }
+
+#[test]
+fn enlarging_a_cached_result_retains_totals_and_stable_page_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    for i in 0..549 {
+        fs::write(tmp.path().join(format!("item-{i:03}")), b"").unwrap();
+    }
+    let app = Session::default();
+    let id = app.start_scan(vec![tmp.path().to_owned()], 2).unwrap();
+    wait_for(&app, id);
+    let snap = app.snapshot(id).unwrap();
+    let q = Query {
+        ascending: true,
+        sort: lumadisk_core::Sort::Name,
+        ..Default::default()
+    };
+    let first = snap.page(q.clone(), 0, 80).unwrap();
+    assert_eq!(first.total, 549);
+    assert_eq!(first.items[0].name, "item-000");
+    let tail = snap.page(q.clone(), 480, 80).unwrap();
+    assert_eq!(tail.items.len(), 69);
+    assert_eq!(tail.items[0].name, "item-480");
+    assert_eq!(tail.items.last().unwrap().name, "item-548");
+    assert_eq!(
+        snap.page(q.clone(), 0, 1).unwrap().items[0].id,
+        first.items[0].id
+    );
+    let beyond = snap.page(q, usize::MAX, 1).unwrap();
+    assert_eq!(beyond.offset, 549);
+    assert!(beyond.items.is_empty());
+}
