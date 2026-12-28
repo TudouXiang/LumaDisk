@@ -34,7 +34,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev patchelf xvfb xauth xdotool dbus-x11 python3-pil fonts-wqy-zenhei
       - run: rustup update stable --no-self-update
       - run: rustup default stable
       - if: runner.os == 'macOS'
@@ -62,6 +62,21 @@ jobs:
           New-Item -ItemType Directory -Path packages
           Copy-Item target/release/bundle/nsis/*.exe packages/LumaDisk-Windows-x64-setup.exe
           Compress-Archive -LiteralPath target/release/lumadisk.exe,target/release/lumadisk-cli.exe -DestinationPath packages/LumaDisk-Windows-x64-portable.zip
+      - name: Check the portable CLI, WebView2, read-only AI and native tray
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.59.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive packages/LumaDisk-Windows-x64-portable.zip -DestinationPath verified
+          python scripts/package_smoke.py verified/lumadisk-cli.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in @('windows_smoke', 'advisor_smoke', 'windows_tray_smoke')) {
+            python "scripts/$test.py" verified/lumadisk.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Collect Linux package and command line tool
         if: runner.os == 'Linux'
         run: |
@@ -69,6 +84,16 @@ jobs:
           mkdir packages
           cp target/release/bundle/deb/*.deb packages/LumaDisk-Linux-amd64.deb
           tar -C target/release -czf packages/LumaDisk-Linux-x64.tar.gz lumadisk lumadisk-cli
+      - name: Check Linux binaries on an isolated desktop
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          mkdir verified
+          tar -C verified -xzf packages/LumaDisk-Linux-x64.tar.gz
+          xvfb-run -a -s "-screen 0 1440x1000x24" dbus-run-session -- /usr/bin/python3 scripts/package_smoke.py verified/lumadisk-cli --desktop verified/lumadisk
       - name: Collect universal macOS application
         if: runner.os == 'macOS'
         run: |
@@ -78,6 +103,17 @@ jobs:
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" packages/LumaDisk-macOS-universal.zip
+      - name: Check the universal app and package the macOS CLI
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked --release -p lumadisk-core --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir verified
+          ditto -xk packages/LumaDisk-macOS-universal.zip verified/
+          lipo -create target/{aarch64,x86_64}-apple-darwin/release/lumadisk-cli -output verified/lumadisk-cli
+          lipo verified/lumadisk-cli -verify_arch arm64 x86_64
+          codesign --force --sign - verified/lumadisk-cli
+          tar -C verified -czf packages/LumaDisk-macOS-cli-universal.tar.gz lumadisk-cli
+          python3 scripts/package_smoke.py verified/lumadisk-cli --desktop verified/LumaDisk.app/Contents/MacOS/lumadisk
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
