@@ -29,6 +29,10 @@ impl Reader {
 }
 
 pub(crate) fn protected_system_path(path: &Path) -> bool {
+    // A temporary sandbox selected directly on macOS lives under /private/var.
+    if path.starts_with("/private/var/folders") && path.components().any(|c| c.as_os_str() == "T") {
+        return false;
+    }
     [
         "/bin",
         "/boot",

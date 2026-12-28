@@ -30,7 +30,7 @@ pub(crate) fn protected_system_path(path: &Path) -> bool {
             | "config.msi"
             | "system volume information"
             | "$recycle.bin"
-    ) || rel.contains(r"\appdata\")
+    ) || (rel.contains(r"\appdata\") && !rel.contains(r"\appdata\local\temp\"))
         || rel.ends_with(r"\appdata")
         || rel.ends_with(r"\ntuser.dat")
         || rel.starts_with(r"users\default\")

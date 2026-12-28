@@ -3,12 +3,18 @@
 //! No GUI or scheduler is required by the caller. Each operation is synchronous
 //! and cooperative so a host can run it on its own worker thread.
 mod control;
+mod duplicates;
 mod index;
 mod platform;
+mod query;
 mod scan;
 
 pub use control::{Activity, Control, Progress};
+pub use duplicates::{
+    DigestCache, DuplicateGroup, DuplicateOptions, DuplicateStats, Duplicates, find_duplicates,
+};
 pub use index::{Entry, Id, Index, Issue, ScanStats, Space, clean_path, now_seconds};
+pub use query::{Kind, Query, Row, Segment, Sort, TimeField};
 pub use scan::{ScanOptions, scan};
 
 #[derive(Debug)]
