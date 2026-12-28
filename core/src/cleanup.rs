@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering::Relaxed;
 pub struct CleanupPlan {
     ids: Vec<Id>,
     checks: Vec<(Id, Id)>,
+    keepers: FxHashMap<Id, Vec<Id>>,
     bytes: u64,
 }
 
@@ -31,14 +32,14 @@ fn changed(idx: &Index, id: Id) -> Error {
     ))
 }
 
-fn selected(idx: &Index, ids: &FxHashSet<Id>, mut id: Id) -> bool {
+fn selected(idx: &Index, ids: &FxHashSet<Id>, mut id: Id) -> Option<Id> {
     while id != 0 {
         if ids.contains(&id) {
-            return true;
+            return Some(id);
         }
         id = idx.nodes[id as usize].parent;
     }
-    false
+    None
 }
 
 impl CleanupPlan {
@@ -71,21 +72,23 @@ impl CleanupPlan {
         let mut bytes = 0u64;
         for &id in &unique {
             let e = idx.get(id)?;
-            if !selected(idx, &unique, e.parent) {
+            if selected(idx, &unique, e.parent).is_none() {
                 ids.push(id);
                 bytes = bytes.saturating_add(e.size);
             }
         }
         ids.sort_unstable();
         let mut checks = Vec::new();
+        let mut keepers: FxHashMap<Id, Vec<Id>> = FxHashMap::default();
         if let Some(dupes) = dupes {
+            let targets: FxHashSet<_> = ids.iter().copied().collect();
             for group in &dupes.groups {
                 let mut keep = None;
                 let mut remove = Vec::new();
                 for &id in &group.files {
                     idx.get(id)?;
-                    if selected(idx, &unique, id) {
-                        remove.push(id);
+                    if let Some(target) = selected(idx, &targets, id) {
+                        remove.push((id, target));
                     } else if keep.is_none() {
                         keep = Some(id);
                     }
@@ -98,10 +101,21 @@ impl CleanupPlan {
                         "同一组副本不能全部移走，请至少保留一份。也请检查已选目录。".into(),
                     )
                 })?;
-                checks.extend(remove.into_iter().map(|id| (id, keep)));
+                for (id, target) in remove {
+                    checks.push((id, keep));
+                    let list = keepers.entry(target).or_default();
+                    if list.last() != Some(&keep) {
+                        list.push(keep);
+                    }
+                }
             }
         }
-        Ok(Self { ids, checks, bytes })
+        Ok(Self {
+            ids,
+            checks,
+            keepers,
+            bytes,
+        })
     }
 
     pub fn validate(&self, idx: &Index, ctl: &Control) -> Result<()> {
@@ -141,6 +155,15 @@ impl CleanupPlan {
             let outcome = (|| -> Result<()> {
                 ctl.check()?;
                 let path = idx.validate_target(id, ctl)?;
+                // A previous native operation may have taken seconds. Recheck
+                // the identities of this target's keepers at the last moment.
+                if let Some(files) = self.keepers.get(&id) {
+                    for &keep in files {
+                        ctl.check()?;
+                        idx.check_path(keep, true)?;
+                    }
+                }
+                ctl.check()?;
                 recycle(&path).map_err(Error::Invalid)?;
                 Ok(())
             })();

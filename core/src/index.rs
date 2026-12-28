@@ -196,7 +196,7 @@ impl Index {
                     if let Some(root) = self.roots.get(i as usize - 1) {
                         path.push(&root.path)
                     } else {
-                        path.push(self.name(i))
+                        append_component(path, self.name(i))
                     }
                 }
                 break;
@@ -209,7 +209,7 @@ impl Index {
             path.push(&self.roots[id as usize - 1].path);
         }
         for &child in stack[..len].iter().rev() {
-            path.push(self.name(child));
+            append_component(path, self.name(child));
         }
         true
     }
@@ -227,6 +227,16 @@ impl Index {
     pub fn storage_bytes(&self) -> u64 {
         (self.nodes.capacity() * std::mem::size_of::<Entry>() + self.names.capacity()) as u64
     }
+}
+
+// Directory entries are single native components. Appending them directly
+// avoids repeatedly parsing and normalizing a verbatim Windows prefix.
+fn append_component(path: &mut PathBuf, name: &OsStr) {
+    let buf = path.as_mut_os_string();
+    if buf.as_encoded_bytes().last() != Some(&(std::path::MAIN_SEPARATOR as u8)) {
+        buf.push(std::path::MAIN_SEPARATOR_STR);
+    }
+    buf.push(name);
 }
 
 pub(crate) fn os_name<'a>(pool: &'a [u8], entry: &Entry) -> &'a OsStr {

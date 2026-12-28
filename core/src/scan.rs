@@ -2,7 +2,7 @@ use crate::index::*;
 use crate::platform::{self, Batch, Reader};
 use crate::{Activity, Control, Error, Result};
 use crossbeam_channel::bounded;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -43,10 +43,14 @@ pub fn scan<P: AsRef<Path>>(paths: &[P], options: &ScanOptions, ctl: &Control) -
         let path = raw.canonicalize()?;
         let (volume, mut e) = platform::root_info(&path)?;
         for (i, r) in index.roots.iter().enumerate() {
-            if r.path.starts_with(&path)
-                || path.starts_with(&r.path)
-                || (volume == r.volume && e.file_id != 0 && e.file_id == index.nodes[i + 1].file_id)
-            {
+            if same_tree(
+                &r.path,
+                r.volume,
+                index.nodes[i + 1].file_id,
+                &path,
+                volume,
+                e.file_id,
+            ) {
                 return Err(Error::Invalid("扫描范围重叠，请移除重复的文件夹".into()));
             }
         }
@@ -80,6 +84,22 @@ pub fn scan<P: AsRef<Path>>(paths: &[P], options: &ScanOptions, ctl: &Control) -
     index.stats.index_bytes = index.storage_bytes();
     index.stats.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(index)
+}
+
+// A mounted volume may live under another selected root. Traversal never
+// crosses volume boundaries, so those two scan roots are disjoint.
+fn same_tree(
+    left: &Path,
+    left_volume: u64,
+    left_id: u64,
+    right: &Path,
+    right_volume: u64,
+    right_id: u64,
+) -> bool {
+    left_volume == right_volume
+        && (left.starts_with(right)
+            || right.starts_with(left)
+            || (left_id != 0 && left_id == right_id))
 }
 
 #[derive(Clone, Copy)]
@@ -117,14 +137,20 @@ fn enumerate(idx: &mut Index, n: usize, options: &ScanOptions, ctl: &Control) ->
                     if ctl.is_cancelled() {
                         break;
                     }
-                    let status = reader.list(
-                        &w.scratch.path,
-                        w.volume,
-                        &w.expected,
-                        &mut w.scratch.batch,
-                        ctl,
-                        portable,
-                    );
+                    // Deliver one completion for each dequeued job, including
+                    // an unexpected reader panic. Otherwise the coordinator
+                    // could wait forever while the remaining workers idle.
+                    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        reader.list(
+                            &w.scratch.path,
+                            w.volume,
+                            &w.expected,
+                            &mut w.scratch.batch,
+                            ctl,
+                            portable,
+                        )
+                    }))
+                    .unwrap_or_else(|_| Err(Error::Invalid("目录读取异常，已中止扫描".into())));
                     if results.send((w, status)).is_err() {
                         break;
                     }
@@ -143,6 +169,12 @@ fn enumerate(idx: &mut Index, n: usize, options: &ScanOptions, ctl: &Control) ->
             .collect();
         let mut spares: Vec<Scratch> = Vec::with_capacity(depth);
         let mut known: FxHashMap<u64, FxHashMap<u64, Id>> = FxHashMap::default();
+        let mut directories: FxHashSet<(u64, u64)> = FxHashSet::default();
+        if cfg!(unix) {
+            for (i, source) in idx.roots.iter().enumerate() {
+                directories.insert((source.volume, idx.nodes[i + 1].file_id));
+            }
+        }
         let mut totals: FxHashMap<Id, u64> = FxHashMap::default();
         let mut observed = 0u64;
         let mut active = 0;
@@ -243,6 +275,14 @@ fn enumerate(idx: &mut Index, n: usize, options: &ScanOptions, ctl: &Control) ->
                 e.parent = parent;
                 e.flags |= inherited;
                 if e.is_dir() {
+                    // Bind mounts can point back to the same directory without
+                    // being symlinks, even on the current device.
+                    if cfg!(unix) && e.file_id != 0 && !directories.insert((volume, e.file_id)) {
+                        e.flags |= PARTIAL | PROTECTED;
+                        idx.stats.skipped += 1;
+                        idx.nodes.push(e);
+                        continue;
+                    }
                     idx.stats.folders += 1;
                     let bucket = if parent == home { id } else { task.bucket };
                     pending.push(Task {
@@ -329,4 +369,17 @@ fn aggregate(idx: &mut Index, ctl: &Control) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nested_mount_is_independent_but_overlapping_subfolders_are_not() {
+        let root = Path::new("disk");
+        let nested = root.join("mount");
+        assert!(!same_tree(root, 1, 2, &nested, 2, 2));
+        assert!(same_tree(root, 1, 2, &nested, 1, 3));
+        assert!(same_tree(root, 1, 2, Path::new("alias"), 1, 2));
+    }
 }

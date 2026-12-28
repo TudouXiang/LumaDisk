@@ -155,3 +155,39 @@ fn refuses_link_substitution_after_scan() {
             .is_err()
     );
 }
+
+#[test]
+fn stops_when_the_retained_copy_disappears_mid_batch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    fs::create_dir(p.join("folder")).unwrap();
+    for name in ["keep", "one", "folder/two"] {
+        fs::write(p.join(name), b"duplicate").unwrap();
+    }
+    let idx = tree(p);
+    let dupes = find(&idx);
+    let plan = CleanupPlan::prepare(
+        &idx,
+        Some(&dupes),
+        &[
+            named(&idx, "one"),
+            named(&idx, "folder"),
+            named(&idx, "two"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(plan.duplicate_checks(), 2);
+    let mut attempts = 0;
+    let report = plan
+        .execute(&idx, &Control::default(), |_| {
+            attempts += 1;
+            if attempts == 1 {
+                fs::rename(p.join("keep"), p.join("moved")).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(attempts, 1);
+    assert_eq!(report.moved, 1);
+    assert!(report.stopped.is_some());
+}

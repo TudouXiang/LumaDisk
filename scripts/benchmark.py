@@ -39,6 +39,7 @@ def measure(cli: Path, root: Path, runs: int, workers: int, portable: bool) -> d
     return {
         "mode": "portable" if portable else "native",
         "workers": row["workers"],
+        "automatic": workers == 0,
         "files": row["files"],
         "folders": row["folders"],
         "bytes": row["logicalBytes"],
@@ -62,8 +63,10 @@ def main() -> None:
     args = parser.parse_args()
     if not args.cli.is_file():
         parser.error(f"CLI binary not found at {args.cli}. Build lumadisk-core in release mode first.")
-    if min(args.files, args.fanout, args.runs, *args.workers) < 1:
-        parser.error("Counts must be positive")
+    if not 1 <= args.runs <= 99 or min(args.files, args.fanout) < 1:
+        parser.error("Counts must be positive and runs cannot exceed 99")
+    if min(args.workers) < 0 or max(args.workers) > 32:
+        parser.error("Workers must be between 0 (automatic) and 32")
     with tempfile.TemporaryDirectory(prefix="lumadisk-bench-") as tmp:
         root = args.root or Path(tmp)
         if not args.root:

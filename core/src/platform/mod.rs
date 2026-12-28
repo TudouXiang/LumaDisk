@@ -73,6 +73,14 @@ fn sensitive_name(name: &[u8]) -> bool {
     [
         b".ssh".as_slice(),
         b".gnupg",
+        b".aws",
+        b".kube",
+        b".config",
+        b".azure",
+        b".password-store",
+        b".mozilla",
+        b".pki",
+        b".docker",
         b".git",
         b".svn",
         b"keychains",
@@ -158,7 +166,7 @@ pub(crate) fn check_file(file: &File, volume: u64, expected: &Entry) -> io::Resu
     let (dev, e) = handle_info(file)?;
     if dev != volume
         || e.is_dir()
-        || e.flags & SPECIAL != 0
+        || e.flags & (SPECIAL | PROTECTED) != 0
         || e.size != expected.size
         || e.mtime_ns != expected.mtime_ns
         || e.file_id != expected.file_id
